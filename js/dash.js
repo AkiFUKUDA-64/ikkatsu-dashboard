@@ -379,6 +379,7 @@ function renderGradDev(r) {
       '<div class="gd-meta">担当: ' + esc(g.owner || '−') + (g.nextAction ? '<br>次回: ' + esc(g.nextAction.replace(/^次回[:：]\s*/, '')) : '') +
       (g.status && g.status !== 'ok' ? '<br><span class="warn">状態: ' + esc(g.status) + '</span>' : '') + '</div></section>';
   }
+  if (g && window.GradExtras) gh += GradExtras.html(g);   // 勉強ルール・英語スコア（js/scores.js）
   document.getElementById('gradBody').innerHTML = gh;
 
   // 開発
