@@ -28,6 +28,12 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     $('menuLogout').addEventListener('click', function () { $('menu').classList.remove('open'); Auth.logout(); });
+    // ホーム（あなた待ち＋カメラ）に戻る。戻るたびに「あなた待ち」を読み直す
+    $('menuHome').addEventListener('click', function () {
+      $('menu').classList.remove('open');
+      if (!Session.get()) { showLogin(); return; }
+      only('home'); window.scrollTo(0, 0); loadHome();
+    });
     Auth.init();
     start();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});

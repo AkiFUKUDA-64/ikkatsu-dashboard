@@ -332,7 +332,25 @@ document.getElementById('gradReload').onclick = loadGradDev;
 document.getElementById('devReload').onclick = loadGradDev;
 
 function gdSec(label, value) {
-  return value ? '<div class="gd-sec"><div class="lbl">' + label + '</div><div class="val">' + esc(value) + '</div></div>' : '';
+  return value ? '<div class="gd-sec"><div class="lbl">' + label + '</div>' + gdBullets(value) + '</div>' : '';
+}
+/** 文章を表示だけ箇条書きにする（中身は変えない）。「。」・改行・「／」で区切り、「残作業:」の後ろは「・」でも区切る。1項目ならそのまま */
+function gdBullets(text) {
+  var items = [];
+  String(text).replace(/。/g, '。\n').split(/\n|／/).forEach(function (part) {
+    part = part.trim();
+    if (!part) return;
+    var m = part.match(/^(残作業[:：])\s*(.+)$/);
+    if (m && m[2].indexOf('・') >= 0) {
+      items.push({ text: m[1], sub: m[2].split('・').map(function (x) { return x.trim(); }).filter(Boolean) });
+    } else {
+      items.push({ text: part, sub: [] });
+    }
+  });
+  if (items.length === 1 && !items[0].sub.length) return '<div class="val">' + esc(items[0].text) + '</div>';
+  return '<ul class="gd-list">' + items.map(function (it) {
+    return '<li>' + esc(it.text) + (it.sub.length ? '<ul>' + it.sub.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</li>';
+  }).join('') + '</ul>';
 }
 function mtgHtml(m) {
   if (!m) return '';
