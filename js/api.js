@@ -52,6 +52,41 @@
     });
   }
 
+  // google.script.run と同じ書き方で呼べるようにする（移植した画面のコードをそのまま使うため）。
+  // 例: RUN.withSuccessHandler(f).withFailureHandler(g).getSweep()
+  var FN_ACTION = {
+    getUserActions: 'user_actions', getAutomations: 'automations', getSweep: 'sweep', getMeetings: 'meetings',
+    getExamSubjects: 'exam_subjects', getGrades: 'grades', getReports: 'reports', getGradDev: 'grad_dev', getGuard: 'guard',
+    submitSweepApprove: 'sweep_approve', submitMeetingDecide: 'meeting_decide', submitMeetingPropose: 'meeting_propose',
+    submitReportStart: 'report_start', submitReportApprove: 'report_approve', submitExamPredict: 'exam_predict',
+    saveReportImage: 'report_image_save', captureSave: 'capture_save',
+    guardRuleSet: 'guard_rule_set', guardRuleAdd: 'guard_rule_add', guardRuleEdit: 'guard_rule_edit',
+    guardRuleDelete: 'guard_rule_delete', guardRecurringSet: 'guard_recurring_set',
+    guardScheduleSave: 'guard_schedule_save', guardScheduleDelete: 'guard_schedule_delete',
+    guardMemoSave: 'guard_memo_save', guardMemoDelete: 'guard_memo_delete'
+  };
+  function toParams(fn, arg) {
+    if (fn === 'guardMemoDelete') return { subject: String(arg || '') };
+    return (arg && typeof arg === 'object') ? arg : {};
+  }
+  function runner() {
+    var ok = function () {}, ng = function () {};
+    var r = {
+      withSuccessHandler: function (f) { ok = f; return r; },
+      withFailureHandler: function (f) { ng = f; return r; }
+    };
+    Object.keys(FN_ACTION).forEach(function (fn) {
+      r[fn] = function (arg) {
+        api(FN_ACTION[fn], toParams(fn, arg)).then(function (d) { ok(d); }, function (e) {
+          if (e.auth && window.App) { window.App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
+          ng(e);
+        });
+      };
+    });
+    return r;
+  }
+  Object.defineProperty(window, 'RUN', { get: runner });
+
   window.Session = Session;
   window.api = api;
 })();

@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,32 +18,247 @@
   <script src="js/api.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/camera.js"></script>
+  <script src="js/dash.js" defer></script>
 </head>
 <body>
-  <header>
-    <h1>一括管理ダッシュボード</h1>
-    <button id="logoutBtn" class="link hidden">ログアウト</button>
-  </header>
+<header>
+  <h1 id="title">一括管理ダッシュボード</h1>
+  <button id="menuBtn" aria-label="メニュー" class="hidden">☰</button>
+  <nav id="menu">
+    <button data-page="会議">会議</button>
+    <div class="mgroup">自動化</div>
+    <button class="msub" data-page="自動化" data-tab="list">管理</button>
+    <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
+    <button class="msub" data-page="自動化" data-tab="guard">集中ガード</button>
+    <div class="mgroup">勉強</div>
+    <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
+    <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
+    <button class="msub" data-page="勉強" data-tab="grade">成績</button>
+    <button data-page="院試">院試</button>
+    <button data-page="開発">開発</button>
+    <button id="menuLogout" class="mlogout">ログアウト</button>
+  </nav>
+</header>
 
-  <main>
-    <section id="bootView" class="card muted">読み込み中…</section>
+<main id="bootView" class="card muted">読み込み中…</main>
 
-    <section id="loginView" class="card hidden">
-      <h2>ログイン</h2>
-      <p id="loginNote" class="error hidden"></p>
-      <p class="muted small">許可されたGoogleアカウントでログインしてください。ログインは7日間有効です。</p>
-      <div id="gsiBtn" class="gsi"></div>
-      <div id="loginMsg" class="muted"></div>
-    </section>
+<main id="loginView" class="hidden">
+  <section class="card">
+    <h2>ログイン</h2>
+    <p id="loginNote" class="error hidden"></p>
+    <p class="muted small">許可されたGoogleアカウントでログインしてください。ログインは7日間有効です。</p>
+    <div id="gsiBtn" class="gsi"></div>
+    <div id="loginMsg" class="muted"></div>
+  </section>
+</main>
 
-    <div id="homeView" class="hidden">
-      <section class="card">
-        <h2>あなた待ち <span id="waitCount" class="count zero">…</span></h2>
-        <div id="waitBody" class="muted">読み込み中…</div>
-        <button id="waitReload" class="btn secondary">更新</button>
-      </section>
-      <p id="sessInfo" class="muted small center"></p>
+<main id="home" class="hidden">
+  <section class="card">
+    <h2>あなた待ち <span id="waitCount" class="count zero">…</span></h2>
+    <div id="waitBody" class="muted">読み込み中…</div>
+  </section>
+
+  <section class="card">
+    <h2>カメラ</h2>
+    <button id="camOpen" class="btn">カメラを開く</button>
+    <div class="muted" style="margin-top:10px;font-size:14px">「ドライブに保存」を押した写真は AI管理/ダッシュボード撮影 に保存されます</div>
+  </section>
+</main>
+
+<main id="sub" class="hidden">
+  <section class="card" id="genericPage">
+    <h2 id="subTitle"></h2>
+    <p class="muted">準備中</p>
+  </section>
+
+  <div id="studyPage" class="hidden">
+    <div class="tabs" id="studyTabs">
+      <button data-tab="report">レポート作成</button>
+      <button data-tab="ep" class="on">予想問題作成</button>
+      <button data-tab="grade">成績</button>
     </div>
-  </main>
+    <div id="reportTab" class="hidden">
+      <section class="card">
+        <h2>進行中のレポート <span id="rpCount" class="count zero">…</span></h2>
+        <div id="rpSummary" class="muted" style="font-size:14px">読み込み中…</div>
+        <button id="rpReload" class="btn secondary">更新</button>
+      </section>
+      <div id="rpList"></div>
+      <section class="card">
+        <h2>作成開始できる課題 <span id="rsCount" class="count zero">…</span></h2>
+        <div id="rsList" class="muted">読み込み中…</div>
+      </section>
+    </div>
+    <div id="epTab">
+    <section class="card">
+      <h2>予想問題を作る</h2>
+      <label class="field" for="epSubject">科目</label>
+      <select id="epSubject"><option value="">読み込み中…</option></select>
+      <label class="field" for="epDate">試験日（任意）</label>
+      <input type="date" id="epDate">
+      <label class="check"><input type="checkbox" id="epMonitor">高品質で作る（モニター方式）</label>
+      <button id="epSend" class="btn">作成を依頼する</button>
+      <div id="epResult" class="muted" style="margin-top:10px;font-size:14px"></div>
+    </section>
+    <section class="card">
+      <h2>作成済みの予想問題</h2>
+      <div id="epList" class="muted">読み込み中…</div>
+      <button id="epReload" class="btn secondary">更新</button>
+    </section>
+    </div>
+
+    <div id="gradeTab" class="hidden">
+      <div class="tabs" id="gradeMode">
+        <button data-mode="r" class="on">立命館式（5.0満点）</button>
+        <button data-mode="c">変換（4.0満点）</button>
+      </div>
+      <div id="gradeLoading" class="card muted">読み込み中…</div>
+      <div id="gradeBody" class="hidden">
+        <div id="gSrcErr" class="error hidden" style="font-size:13px;margin:0 4px 12px"></div>
+        <section class="card">
+          <h2>累積GPA</h2>
+          <div class="gpa-big"><span id="gCum">—</span> <small id="gCumMax"></small></div>
+          <div class="bar thick"><span id="gGauge" style="background:#0071e3;width:0"></span></div>
+          <div id="gCumNote" class="muted" style="font-size:13px;margin-top:6px"></div>
+        </section>
+        <section class="card">
+          <h2>卒業までの進捗</h2>
+          <div id="gProgText" style="font-size:15px"></div>
+          <div class="bar thick" id="gProgBar"></div>
+          <div class="legend" id="gProgLegend"></div>
+        </section>
+        <section class="card">
+          <h2>区分別の単位</h2>
+          <div id="gCats"></div>
+        </section>
+        <div class="tabs small" id="gSemTabs"></div>
+        <div id="gSem"></div>
+        <section class="card gfoot" id="gFoot"></section>
+      </div>
+    </div>
+  </div>
+
+  <div id="meetPage" class="hidden">
+    <section class="card">
+      <h2>判断待ちの議題 <span id="meetCount" class="count zero">…</span></h2>
+      <div id="meetSummary" class="muted" style="font-size:14px">読み込み中…</div>
+      <button id="meetReload" class="btn secondary">更新</button>
+    </section>
+    <div id="meetList"></div>
+    <section class="card">
+      <h2>議題を出す（発議）</h2>
+      <label class="field" for="mpTitle">議題タイトル<span class="req">必須</span></label>
+      <input type="text" id="mpTitle" maxlength="80">
+      <label class="field" for="mpBackground">背景・前提</label>
+      <textarea id="mpBackground"></textarea>
+      <label class="field" for="mpAsk">決めてほしいこと<span class="req">必須</span></label>
+      <textarea id="mpAsk"></textarea>
+      <label class="field" for="mpConstraints">制約・条件</label>
+      <textarea id="mpConstraints"></textarea>
+      <label class="field" for="mpDeadline">判断期限（任意）</label>
+      <input type="date" id="mpDeadline">
+      <button id="mpSend" class="btn">発議する</button>
+      <div id="mpResult" class="muted" style="margin-top:10px;font-size:14px"></div>
+    </section>
+  </div>
+
+  <div id="gradPage" class="hidden">
+    <div id="gradBody"><section class="card muted">読み込み中…</section></div>
+    <section class="card">
+      <div id="gradSummary" class="muted" style="font-size:14px"></div>
+      <button id="gradReload" class="btn secondary">更新</button>
+    </section>
+  </div>
+
+  <div id="devPage" class="hidden">
+    <div id="devBody"><section class="card muted">読み込み中…</section></div>
+    <section class="card">
+      <div id="devSummary" class="muted" style="font-size:14px"></div>
+      <button id="devReload" class="btn secondary">更新</button>
+    </section>
+  </div>
+
+  <div id="autoPage" class="hidden">
+    <div class="tabs" id="autoTabs">
+      <button data-tab="list" class="on">管理</button>
+      <button data-tab="sweep">懸賞</button>
+      <button data-tab="guard">集中ガード</button>
+    </div>
+    <div id="autoListTab">
+    <section class="card">
+      <h2>自動化 <span id="autoLate" class="count zero">…</span></h2>
+      <div id="autoSummary" class="muted" style="font-size:14px">読み込み中…</div>
+      <button id="autoReload" class="btn secondary">更新</button>
+    </section>
+    <div id="autoList"></div>
+    </div>
+
+    <div id="sweepTab" class="hidden">
+      <section class="card">
+        <h2>応募候補 <span id="swCount" class="count zero">…</span></h2>
+        <div id="swSummary" class="muted" style="font-size:14px">読み込み中…</div>
+        <div id="swList"></div>
+        <button id="swSendChecked" class="btn" disabled>チェックしたものを代理応募</button>
+        <button id="swSendAll" class="btn secondary" disabled>全部（除外以外）を代理応募</button>
+        <div id="swResult" class="muted" style="margin-top:10px;font-size:14px"></div>
+        <button id="swReload" class="btn secondary">更新</button>
+      </section>
+      <section class="card">
+        <h2>応募中 <span id="swEntryCount" class="count zero">…</span></h2>
+        <div id="swEntries" class="muted">読み込み中…</div>
+      </section>
+    </div>
+
+    <div id="guardTab" class="hidden">
+      <div class="tabs small" id="guardTabs">
+        <button data-g="lms" class="on">LMS除外</button>
+        <button data-g="grad">院試除外</button>
+        <button data-g="schedule">スケジュール</button>
+        <button data-g="memo">科目メモ</button>
+      </div>
+      <div id="guardMsg" class="hidden" style="font-size:14px;margin:0 4px 12px"></div>
+      <div id="guardBody"><section class="card muted">読み込み中…</section></div>
+      <section class="card">
+        <div id="guardSummary" class="muted" style="font-size:14px"></div>
+        <button id="guardReload" class="btn secondary">更新</button>
+      </section>
+    </div>
+  </div>
+
+  <button id="back" class="btn secondary">戻る</button>
+  <p id="sessInfo" class="muted small center"></p>
+</main>
+
+<div id="camView" class="hidden">
+  <div class="cvhead"><button id="cvBack">‹ ダッシュボード</button><h2>カメラ</h2></div>
+  <div id="cvStage">
+    <video id="cvVideo" class="hidden" autoplay playsinline muted></video>
+    <img id="cvPhoto" class="hidden" alt="撮影した画像">
+    <div id="cvMsg"></div>
+  </div>
+  <div id="cvBar">
+    <div id="cvStatus"></div>
+    <div id="cvIdleBar" class="cvrow hidden"><button id="cvOpenCam" class="cvbtn">カメラを開く</button></div>
+    <div id="cvLiveBar" class="hidden"><button id="cvShoot" aria-label="撮影"></button></div>
+    <div id="cvPreviewBar" class="hidden">
+      <div class="cvrow">
+        <button id="cvSaveDrive" class="cvbtn">ドライブに保存</button>
+        <button id="cvShare" class="cvbtn">写真に保存（共有）</button>
+      </div>
+      <div class="cvrow"><button id="cvRetake" class="cvbtn secondary">撮り直す</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="confirmBox" class="hidden" role="dialog" aria-modal="true">
+  <div class="panel">
+    <div id="confirmMsg"></div>
+    <div class="row">
+      <button id="confirmNo" class="btn secondary">やめる</button>
+      <button id="confirmYes" class="btn">送信する</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
