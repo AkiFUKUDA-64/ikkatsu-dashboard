@@ -1,6 +1,6 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-var CACHE = 'ikkatsu-v2';
-var ASSETS = ['./', 'index.html', 'config.js', 'js/api.js', 'js/auth.js', 'js/app.js', 'js/camera.js', 'js/dash.js', 'css/app.css',
+var CACHE = 'ikkatsu-v3';
+var ASSETS = ['./', 'index.html', 'config.js?v=3', 'js/api.js?v=3', 'js/auth.js?v=3', 'js/app.js?v=3', 'js/camera.js?v=3', 'js/dash.js?v=3', 'css/app.css?v=3',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
@@ -18,19 +18,11 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;                         // API への POST は素通し
   if (new URL(req.url).origin !== self.location.origin) return;  // ほかのサイト（API・Googleログイン）は素通し
 
-  if (req.mode === 'navigate') {   // 画面本体：まずネット、つながらなければキャッシュ
-    e.respondWith(fetch(req).then(function (res) {
-      var copy = res.clone();
-      caches.open(CACHE).then(function (c) { c.put('index.html', copy); });
-      return res;
-    }).catch(function () { return caches.match('index.html'); }));
-    return;
-  }
-  // それ以外の静的ファイル：キャッシュを返しつつ裏で更新
-  e.respondWith(caches.open(CACHE).then(function (c) {
-    return c.match(req).then(function (hit) {
-      var net = fetch(req).then(function (res) { if (res.ok) c.put(req, res.clone()); return res; });
-      return hit || net;
-    });
+  // 画面のファイルはまずネットから（更新がすぐ届くように）。つながらないときだけキャッシュを使う
+  e.respondWith(fetch(req).then(function (res) {
+    if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req.mode === 'navigate' ? 'index.html' : req, copy); }); }
+    return res;
+  }).catch(function () {
+    return caches.match(req.mode === 'navigate' ? 'index.html' : req);
   }));
 });
