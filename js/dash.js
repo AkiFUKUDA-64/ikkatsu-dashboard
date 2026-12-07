@@ -835,7 +835,7 @@ document.querySelectorAll('#autoTabs button').forEach(function (b) {
     document.getElementById('sweepTab').classList.toggle('hidden', tab !== 'sweep');
     document.getElementById('rulesTab').classList.toggle('hidden', tab !== 'rules');
     if (tab === 'list') loadAutomations();
-    if (tab === 'rules') { guardMsg('', ''); loadGuard(); }   // 除外ルールの編集（独立した画面）
+    if (tab === 'rules') { guardMsg('', ''); loadGuard(); }   // ルール（スプレッドシート）の編集画面
     if (tab === 'sweep') loadSweep();
   };
 });
@@ -962,7 +962,7 @@ document.getElementById('swSendAll').onclick = function () {
     '除外以外の全部（いま表示中 ' + live.length + '件）を代理応募します。\n※送信の時点でキューにある除外以外の案件がすべて対象になります。\n\nよいですか？');
 };
 
-// ---- 自動化：集中ガード（スプレッドシート「除外ルール」） ----
+// ---- 自動化 > ルール：スプレッドシート「ルール」（旧名「除外ルール」。タブ名は据え置き） ----
 // 書き込みはサーバー側で「読み直し→中身で行を探す→1行だけなら書く」。終わったら読み直して描き直す。
 var guard = { tab: 'lms', data: null, edit: null };
 var G_RULE = {

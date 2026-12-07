@@ -12,17 +12,17 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=16">
+  <link rel="stylesheet" href="css/app.css?v=17">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=16"></script>
-  <script src="js/api.js?v=16"></script>
-  <script src="js/auth.js?v=16"></script>
-  <script src="js/app.js?v=16"></script>
-  <script src="js/camera.js?v=16"></script>
-  <script src="js/scores.js?v=16"></script>
-  <script src="js/jump.js?v=16"></script>
-  <script src="js/update.js?v=16"></script>
-  <script src="js/dash.js?v=16" defer></script>
+  <script src="config.js?v=17"></script>
+  <script src="js/api.js?v=17"></script>
+  <script src="js/auth.js?v=17"></script>
+  <script src="js/app.js?v=17"></script>
+  <script src="js/camera.js?v=17"></script>
+  <script src="js/scores.js?v=17"></script>
+  <script src="js/jump.js?v=17"></script>
+  <script src="js/update.js?v=17"></script>
+  <script src="js/dash.js?v=17" defer></script>
 </head>
 <body>
 <header>
@@ -34,7 +34,7 @@
     <div class="mgroup">自動化</div>
     <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
-    <button class="msub rules-label" data-page="自動化" data-tab="rules">除外ルール</button>
+    <button class="msub rules-label" data-page="自動化" data-tab="rules">ルール</button>
     <div class="mgroup">勉強</div>
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
@@ -191,7 +191,7 @@
     <div class="tabs" id="autoTabs">
       <button data-tab="list" class="on">管理</button>
       <button data-tab="sweep">懸賞</button>
-      <button data-tab="rules" class="rules-label">除外ルール</button>
+      <button data-tab="rules" class="rules-label">ルール</button>
     </div>
     <div id="autoListTab">
     <section class="card">
@@ -219,10 +219,10 @@
     </div>
 
 
-    <!-- 除外ルールの編集（表示名は config.js の RULES_LABEL） -->
+    <!-- ルール（スプレッドシート「ルール」）の編集。表示名は config.js の RULES_LABEL -->
     <div id="rulesTab" class="hidden">
       <section class="card" id="guardEdit">
-        <h2 class="rules-label">除外ルール</h2>
+        <h2 class="rules-label">ルール</h2>
         <div class="muted" style="font-size:13px">LMS除外・院試除外・スケジュール・科目メモ・持ち物を編集します（よく出る課題も）。</div>
       </section>
       <div class="tabs small" id="guardTabs">

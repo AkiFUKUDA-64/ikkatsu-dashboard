@@ -27,7 +27,7 @@
   window.App = { start: start, showLogin: showLogin };
 
   document.addEventListener('DOMContentLoaded', function () {
-    // 「除外ルール」の表示名を1か所（config.js の RULES_LABEL）から入れる
+    // 「ルール」画面の表示名を1か所（config.js の RULES_LABEL）から入れる
     document.querySelectorAll('.rules-label').forEach(function (el) { el.textContent = RULES_LABEL; });
     $('menuVer').textContent = '画面 ' + APP_VERSION;   // ☰メニューの一番下に版を出す
     $('menuLogout').addEventListener('click', function () { $('menu').classList.remove('open'); Auth.logout(); });
