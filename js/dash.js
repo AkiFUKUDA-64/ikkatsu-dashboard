@@ -22,6 +22,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     if (b.dataset.tab) document.querySelector((page === '勉強' ? '#studyTabs' : '#autoTabs') + ' [data-tab=' + b.dataset.tab + ']').click();
     if (page === '会議') loadMeetings();
     if (page === '院試' || page === '開発') loadGradDev();
+    if (page === '院試') grOpen();
     document.getElementById('home').classList.add('hidden');
     document.getElementById('sub').classList.remove('hidden');
     menu.classList.remove('open');
@@ -371,7 +372,81 @@ function loadGradDev() {
     })
     .getGradDev();
 }
-document.getElementById('gradReload').onclick = loadGradDev;
+document.getElementById('gradReload').onclick = function () { loadGradDev(); loadGradRecords(); };
+
+// ---- 院試：間違いの記録（grad_records.json へ1件ずつ追記。編集・削除はしない） ----
+var GR_SUBJ = { math: '線形代数', calc: '微積分', prog: 'プログラミング' };
+var GR_HINT = { math: '例：1.3 例題2・問5', calc: '例：2.1 問3', prog: '例：ABC 269 B 答え見た' };
+var gr = { subject: '', nonce: '', busy: false };
+function grToday() {
+  // 日本時間の今日（YYYY-MM-DD）
+  var p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  var v = {}; p.forEach(function (x) { v[x.type] = x.value; });
+  return v.year + '-' + v.month + '-' + v.day;
+}
+function grOpen() {
+  var d = document.getElementById('grDate');
+  if (!d.value || !gr.touchedDate) d.value = grToday();
+  grRefresh();
+  loadGradRecords();
+}
+function grRefresh() {
+  var label = document.getElementById('grLabel');
+  document.querySelectorAll('#grSubj button').forEach(function (b) { b.classList.toggle('on', b.dataset.s === gr.subject); });
+  label.placeholder = gr.subject ? GR_HINT[gr.subject] : '科目を選んでください';
+  document.getElementById('grSend').disabled = gr.busy || !gr.subject || !label.value.trim() || !document.getElementById('grDate').value;
+}
+function grChanged() { gr.nonce = ''; grRefresh(); }   // 中身が変わったら別の送信として扱う
+document.querySelectorAll('#grSubj button').forEach(function (b) {
+  b.onclick = function () { if (gr.busy) return; gr.subject = b.dataset.s; grChanged(); document.getElementById('grLabel').focus(); };
+});
+document.getElementById('grLabel').oninput = grChanged;
+document.getElementById('grDate').oninput = function () { gr.touchedDate = true; grChanged(); };
+document.getElementById('grSend').onclick = function () {
+  if (gr.busy) return;
+  var btn = this, out = document.getElementById('grResult');
+  var req = { date: document.getElementById('grDate').value, subject: gr.subject, label: document.getElementById('grLabel').value.replace(/\s+/g, ' ').trim() };
+  if (!req.subject || !req.label || !req.date) return;
+  gr.busy = true; grRefresh();
+  askConfirm('間違いの記録を追加します。\n\n日付: ' + req.date + '\n科目: ' + GR_SUBJ[req.subject] + '\n内容: ' + req.label, '記録する', function () {
+    if (!gr.nonce) gr.nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    req.nonce = gr.nonce;
+    btn.textContent = '記録中…';
+    setMsg(out, 'muted', '記録中…');
+    RUN
+      .withSuccessHandler(function (r) {
+        gr.busy = false; btn.textContent = '記録する';
+        if (!r || !r.ok) { setMsg(out, 'error', (r && r.error) || '記録できませんでした'); grRefresh(); return; }
+        setMsg(out, 'ok', (r.duplicate ? '記録済みでした: ' : '記録しました: ') + r.entry.date + ' ' + GR_SUBJ[r.entry.subject] + '「' + r.entry.label + '」');
+        document.getElementById('grLabel').value = '';
+        gr.nonce = '';
+        grRefresh();
+        loadGradRecords();
+      })
+      .withFailureHandler(function (err) {
+        // 届いたかどうか分からないので nonce は残す（同じ内容でもう一度押しても二重にならない）
+        gr.busy = false; btn.textContent = '記録する';
+        setMsg(out, 'error', '記録できたか確かめられませんでした: ' + err.message + '（もう一度押しても二重にはなりません）');
+        grRefresh();
+      })
+      .gradRecordAdd(req);
+  }, function () { gr.busy = false; grRefresh(); });
+};
+function loadGradRecords() {
+  var el = document.getElementById('grList');
+  RUN
+    .withSuccessHandler(function (r) {
+      if (!r || !r.ok) { el.className = 'error'; el.textContent = (r && r.error) || '読み込めませんでした'; return; }
+      el.className = '';
+      el.innerHTML = r.records.map(function (x) {
+        return '<div class="grrow"><span class="grd">' + esc(x.date.slice(5).replace('-', '/')) + '</span><span class="badge">' +
+          esc(GR_SUBJ[x.subject] || x.subject) + '</span><span>' + esc(x.label) + '</span></div>';
+      }).join('') || '<span class="muted">まだありません</span>';
+      if (r.total > r.records.length) el.innerHTML += '<div class="muted" style="font-size:12px;margin-top:4px">ほか ' + (r.total - r.records.length) + '件</div>';
+    })
+    .withFailureHandler(function (err) { el.className = 'error'; el.textContent = '読み込みに失敗しました: ' + err.message; })
+    .getGradRecords({ limit: 15 });
+}
 document.getElementById('devReload').onclick = loadGradDev;
 
 function gdSec(label, value) {

@@ -283,3 +283,14 @@ body.noscroll { overflow: hidden; }
 .btn.small { display: inline-block; width: auto; padding: 6px 14px; font-size: 14px; border-radius: 8px; }
 .subj { align-items: center; }
 .mdview { z-index: 55; }
+
+/* 院試：間違いの記録 */
+.grl { display: block; font-size: 14px; margin: 8px 0; }
+.grl input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 8px; }
+.grsubj { margin: 10px 0 4px; }
+.grsubj button { flex: 1; }
+.grrow { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+.grrow:last-child { border-bottom: none; }
+.grrow .grd { color: #888; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grrow .badge { white-space: nowrap; }
+#grRecent summary { cursor: pointer; font-size: 14px; color: #0071e3; }
