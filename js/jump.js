@@ -53,7 +53,13 @@
     if (r.list && document.getElementById(r.list)) document.getElementById(r.list).innerHTML = '';
     btn.click();                 // ☰メニューで選んだのと同じ処理（画面を開いて読み込むだけ）
     window.scrollTo(0, 0);
-    if (!r.find) return true;
+    if (r.find) settle(function () { return r.find(item); });
+    return true;
+  }
+
+  // find() が要素を返し、その位置が 0.4 秒動かなくなってから一度だけスクロールして目立たせる
+  function settle(find) {
+    clearInterval(timer);
     // 読み込みが終わってカードが出て、位置が 0.4 秒動かなくなってから一度だけスクロールする。
     // 待っている間に自分でスクロール・タッチしたら、勝手には動かさない。
     var tries = 0, lastTop = null, still = 0, userMoved = false;
@@ -61,7 +67,7 @@
     window.addEventListener('touchstart', stop, { once: true, passive: true });
     window.addEventListener('wheel', stop, { once: true, passive: true });
     timer = setInterval(function () {
-      var el = r.find(item);
+      var el = find();
       if (++tries > 75) { finish(null); return; }          // 最大 約15秒待つ
       if (!el) { lastTop = null; still = 0; return; }
       var top = Math.round(el.getBoundingClientRect().top + window.pageYOffset);
@@ -73,7 +79,6 @@
       window.removeEventListener('touchstart', stop); window.removeEventListener('wheel', stop);
       if (el) highlight(el, !userMoved);
     }
-    return true;
   }
 
   // カードの上端を、固定ヘッダーのすぐ下に合わせる（カードが長くても上端基準。スムーズにはしない）
@@ -95,5 +100,5 @@
     setTimeout(function () { el.classList.remove('jump-hl'); }, 4000);
   }
 
-  window.Jump = { canGo: function (item) { var r = route(item); return !!(r && menuButton(r)); }, go: go };
+  window.Jump = { canGo: function (item) { var r = route(item); return !!(r && menuButton(r)); }, go: go, settle: settle };
 })();

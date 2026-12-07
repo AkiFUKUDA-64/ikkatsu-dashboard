@@ -833,9 +833,8 @@ document.querySelectorAll('#autoTabs button').forEach(function (b) {
     document.getElementById('autoListTab').classList.toggle('hidden', tab !== 'list');
     document.getElementById('sweepTab').classList.toggle('hidden', tab !== 'sweep');
     document.getElementById('guardTab').classList.toggle('hidden', tab !== 'guard');
-    if (tab === 'list') loadAutomations();
+    if (tab === 'list') { loadAutomations(); guardMsg('', ''); loadGuard(); }   // 除外ルールの編集は管理の下にある
     if (tab === 'sweep') loadSweep();
-    if (tab === 'guard') loadGuard();
   };
 });
 
@@ -1349,3 +1348,13 @@ function meetNotice(text) {
   var el = document.getElementById('meetNotice');
   el.className = 'ok'; el.textContent = text;
 }
+
+// 集中ガード → 管理の「除外ルールの編集」へ（画面の移動だけ）
+document.getElementById('guardGoEdit').onclick = function () {
+  document.querySelector('#autoTabs [data-tab=list]').click();
+  if (window.Jump) Jump.settle(function () {
+    // 上の自動化一覧と除外ルールの両方が読み終わってから位置を合わせる
+    var a = document.getElementById('autoSummary').textContent, g = document.getElementById('guardSummary').textContent;
+    return (a && a !== '読み込み中…' && g && g !== '読み込み中…') ? document.getElementById('guardEdit') : null;
+  });
+};

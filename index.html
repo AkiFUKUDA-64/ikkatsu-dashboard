@@ -12,16 +12,16 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=11">
+  <link rel="stylesheet" href="css/app.css?v=12">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=11"></script>
-  <script src="js/api.js?v=11"></script>
-  <script src="js/auth.js?v=11"></script>
-  <script src="js/app.js?v=11"></script>
-  <script src="js/camera.js?v=11"></script>
-  <script src="js/scores.js?v=11"></script>
-  <script src="js/jump.js?v=11"></script>
-  <script src="js/dash.js?v=11" defer></script>
+  <script src="config.js?v=12"></script>
+  <script src="js/api.js?v=12"></script>
+  <script src="js/auth.js?v=12"></script>
+  <script src="js/app.js?v=12"></script>
+  <script src="js/camera.js?v=12"></script>
+  <script src="js/scores.js?v=12"></script>
+  <script src="js/jump.js?v=12"></script>
+  <script src="js/dash.js?v=12" defer></script>
 </head>
 <body>
 <header>
@@ -197,6 +197,24 @@
       <button id="autoReload" class="btn secondary">更新</button>
     </section>
     <div id="autoList"></div>
+    <!-- 除外ルールの編集（スプレッドシート「除外ルール」） -->
+    <section class="card" id="guardEdit">
+      <h2>除外ルールの編集</h2>
+      <div class="muted" style="font-size:13px">LMS除外・院試除外・スケジュール・科目メモ・持ち物（スプレッドシート「除外ルール」）</div>
+    </section>
+      <div class="tabs small" id="guardTabs">
+        <button data-g="lms" class="on">LMS除外</button>
+        <button data-g="grad">院試除外</button>
+        <button data-g="schedule">スケジュール</button>
+        <button data-g="memo">科目メモ</button>
+        <button data-g="items">持ち物</button>
+      </div>
+      <div id="guardMsg" class="hidden" style="font-size:14px;margin:0 4px 12px"></div>
+      <div id="guardBody"><section class="card muted">読み込み中…</section></div>
+      <section class="card">
+        <div id="guardSummary" class="muted" style="font-size:14px"></div>
+        <button id="guardReload" class="btn secondary">更新</button>
+      </section>
     </div>
 
     <div id="sweepTab" class="hidden">
@@ -216,18 +234,10 @@
     </div>
 
     <div id="guardTab" class="hidden">
-      <div class="tabs small" id="guardTabs">
-        <button data-g="lms" class="on">LMS除外</button>
-        <button data-g="grad">院試除外</button>
-        <button data-g="schedule">スケジュール</button>
-        <button data-g="memo">科目メモ</button>
-        <button data-g="items">持ち物</button>
-      </div>
-      <div id="guardMsg" class="hidden" style="font-size:14px;margin:0 4px 12px"></div>
-      <div id="guardBody"><section class="card muted">読み込み中…</section></div>
       <section class="card">
-        <div id="guardSummary" class="muted" style="font-size:14px"></div>
-        <button id="guardReload" class="btn secondary">更新</button>
+        <h2>集中ガード</h2>
+        <p style="margin:0 0 4px">除外ルールの編集は 管理 にあります。</p>
+        <button type="button" id="guardGoEdit" class="btn">管理の「除外ルールの編集」を開く</button>
       </section>
     </div>
   </div>
