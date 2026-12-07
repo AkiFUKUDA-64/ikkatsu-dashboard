@@ -876,6 +876,7 @@ function renderSweep(r) {
     var meta = [];
     meta.push('締切 ' + (c.deadline ? shortDate(c.deadline) : '不明'));
     if (c.prize) meta.push('賞品 ' + c.prize);
+    if (c.announceText) meta.push('発表：' + c.announceText);
     return '<label class="cand ' + c.kind + '">' +
       '<input type="checkbox" class="swChk" data-i="' + i + '"' + (can ? '' : ' disabled') + '>' +
       '<div class="body"><div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
@@ -909,11 +910,17 @@ function renderSweep(r) {
     var meta = [];
     if (e.prize) meta.push(esc(e.prize));
     meta.push('締切 ' + esc(e.deadline ? shortDate(e.deadline) : '不明') + ' ・ 応募 ' + esc(e.appliedOn ? shortDate(e.appliedOn) : '−'));
+    if (e.announceText) meta.push('発表：' + esc(e.announceText) + (e.announceDate ? '（' + esc(shortDate(e.announceDate)) + ' まで）' : ''));
+    else if (e.announceDate) meta.push('発表：' + esc(shortDate(e.announceDate)) + ' まで');
     if (e.operator) meta.push(esc(e.operator));
     if (e.note) meta.push(esc(e.note));
     return '<div class="entry"><div class="top"><span class="cn">' + esc(e.name) + '</span>' + badge + '</div>' +
       '<div class="cs">' + meta.join('<br>') + '</div></div>';
   }).join('') || '応募中のものはありません';
+  if (r.entriesHidden) {
+    el.innerHTML += '<div class="gfoot" style="margin-top:8px">発表期間が過ぎた ' + r.entriesHidden + '件は表示していません' +
+      (r.announceAvgDays !== null && r.announceAvgDays !== undefined ? '（発表終了日がないものは 締切＋' + r.announceAvgDays + '日 で判断）' : '') + '</div>';
+  }
 }
 
 function checkedCands() {
@@ -1012,6 +1019,50 @@ function guardCall(fn, arg, okText, keepForm) {
     .withFailureHandler(function (err) { fail('書き込みに失敗しました: ' + err.message); })[fn](arg);
 }
 
+// 有効スイッチ：押した瞬間に見た目を変え、その行だけ裏で保存する（ほかの行は触れるまま）。
+// 同じ行を続けて押したら、送信中の分が終わってから最後の状態だけ送る。失敗したらその行だけ元に戻す。
+var gToggle = {};
+function guardToggle(cb, key, apply, fn, argOf, okText, reloadAfter) {
+  var st = gToggle[key];
+  if (!st) st = gToggle[key] = { confirmed: !cb.checked, busy: false };
+  st.want = cb.checked;
+  var paint = function (v) {
+    if (apply) apply(v);
+    var row = cb.closest('.grule');
+    if (row) row.classList.toggle('off', !v);
+    if (cb.isConnected) cb.checked = v;
+  };
+  paint(st.want);
+  pump();
+  function pump() {
+    if (st.busy) return;
+    if (st.want === st.confirmed) { settle(); return; }
+    var v = st.want;
+    st.busy = true;
+    RUN
+      .withSuccessHandler(function (r) {
+        st.busy = false;
+        if (!r || !r.ok) return fail((r && r.error) || '書き込みに失敗しました');
+        st.confirmed = v;
+        guardMsg('ok', okText(v));
+        pump();
+      })
+      .withFailureHandler(function (err) { st.busy = false; fail('書き込みに失敗しました: ' + err.message); })[fn](argOf(v));
+  }
+  function fail(text) {
+    st.want = st.confirmed;
+    paint(st.confirmed);
+    guardMsg('error', text + '（この行は元に戻しました）');
+    settle();
+  }
+  function settle() {
+    delete gToggle[key];
+    if (reloadAfter) guard.reloadWanted = true;
+    // 保存中のスイッチが無くなってから、必要なら一覧を読み直す
+    if (guard.reloadWanted && !Object.keys(gToggle).length) { guard.reloadWanted = false; loadGuard(); }
+  }
+}
+
 function renderGuard() {
   var t = guard.tab, html;
   if (t === 'lms' || t === 'grad') html = guardRulesHtml(t);
@@ -1092,8 +1143,9 @@ function guardBindRules(t) {
   body.querySelectorAll('input[data-i]').forEach(function (cb) {
     cb.onchange = function () {
       var r = d.rules[+cb.dataset.i];
-      guardCall('guardRuleSet', { tab: t, pattern: r.pattern, keyword: r.keyword, enabled: cb.checked },
-        '「' + r.pattern + '／' + r.keyword + '」を' + (cb.checked ? '有効' : '無効') + 'にしました');
+      guardToggle(cb, 'rule|' + t + '|' + r.pattern + '|' + r.keyword, function (v) { r.enabled = v; },
+        'guardRuleSet', function (v) { return { tab: t, pattern: r.pattern, keyword: r.keyword, enabled: v }; },
+        function (v) { return '「' + r.pattern + '／' + r.keyword + '」を' + (v ? '有効' : '無効') + 'にしました'; });
     };
   });
   body.querySelectorAll('button[data-del]').forEach(function (b) {
@@ -1124,8 +1176,10 @@ function guardBindRules(t) {
   body.querySelectorAll('input[data-rec]').forEach(function (cb) {
     cb.onchange = function () {
       var x = guard.data.recurring.items[+cb.dataset.rec];
-      guardCall('guardRecurringSet', { tab: t, pattern: x.pattern, keyword: x.keyword, on: cb.checked },
-        '「' + x.pattern + '／' + x.keyword + '」を' + (cb.checked ? '除外に入れました' : '無効にしました'));
+      // シートに行が足されることがあるので、保存が全部終わったら一覧を静かに読み直す
+      guardToggle(cb, 'rec|' + t + '|' + x.pattern + '|' + x.keyword, null,
+        'guardRecurringSet', function (v) { return { tab: t, pattern: x.pattern, keyword: x.keyword, on: v }; },
+        function (v) { return '「' + x.pattern + '／' + x.keyword + '」を' + (v ? '除外に入れました' : '無効にしました'); }, true);
     };
   });
   document.getElementById('gaAdd').onclick = function () {
@@ -1296,8 +1350,9 @@ function guardBindItems() {
   document.querySelectorAll('#guardBody [data-it]').forEach(function (cb) {
     cb.onchange = function () {
       var r = rows[+cb.dataset.it];
-      guardCall('guardItemSet', { key: guardItemKey(r), enabled: cb.checked },
-        (cb.checked ? '有効にしました: ' : '無効にしました: ') + guardItemName(r));
+      guardToggle(cb, 'item|' + r.kind + '|' + r.cond + '|' + r.item, function (v) { r.enabled = v; },
+        'guardItemSet', function (v) { return { key: guardItemKey(r), enabled: v }; },
+        function (v) { return (v ? '有効にしました: ' : '無効にしました: ') + guardItemName(r); });
     };
   });
   document.querySelectorAll('#guardBody [data-ied]').forEach(function (b) {
