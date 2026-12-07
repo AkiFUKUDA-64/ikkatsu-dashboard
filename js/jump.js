@@ -54,19 +54,35 @@
     btn.click();                 // ☰メニューで選んだのと同じ処理（画面を開いて読み込むだけ）
     window.scrollTo(0, 0);
     if (!r.find) return true;
-    var tries = 0;
+    // 読み込みが終わってカードが出て、位置が 0.4 秒動かなくなってから一度だけスクロールする。
+    // 待っている間に自分でスクロール・タッチしたら、勝手には動かさない。
+    var tries = 0, lastTop = null, still = 0, userMoved = false;
+    var stop = function () { userMoved = true; };
+    window.addEventListener('touchstart', stop, { once: true, passive: true });
+    window.addEventListener('wheel', stop, { once: true, passive: true });
     timer = setInterval(function () {
       var el = r.find(item);
-      if (el || ++tries > 60) {   // 最大 約12秒待つ
-        clearInterval(timer);
-        if (el) highlight(el);
-      }
+      if (++tries > 75) { finish(null); return; }          // 最大 約15秒待つ
+      if (!el) { lastTop = null; still = 0; return; }
+      var top = Math.round(el.getBoundingClientRect().top + window.pageYOffset);
+      still = (top === lastTop) ? still + 1 : 0; lastTop = top;
+      if (still >= 2) finish(el);
     }, 200);
+    function finish(el) {
+      clearInterval(timer);
+      window.removeEventListener('touchstart', stop); window.removeEventListener('wheel', stop);
+      if (el) highlight(el, !userMoved);
+    }
     return true;
   }
 
-  function highlight(el) {
-    if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // カードの上端を、固定ヘッダーのすぐ下に合わせる（カードが長くても上端基準。スムーズにはしない）
+  function highlight(el, scroll) {
+    if (scroll) {
+      var hd = document.querySelector('header');
+      var off = (hd ? hd.getBoundingClientRect().height : 0) + 8;
+      window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.pageYOffset - off));
+    }
     el.classList.remove('jump-hl'); void el.offsetWidth; el.classList.add('jump-hl');
     setTimeout(function () { el.classList.remove('jump-hl'); }, 4000);
   }
