@@ -12,16 +12,17 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=13">
+  <link rel="stylesheet" href="css/app.css?v=14">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=13"></script>
-  <script src="js/api.js?v=13"></script>
-  <script src="js/auth.js?v=13"></script>
-  <script src="js/app.js?v=13"></script>
-  <script src="js/camera.js?v=13"></script>
-  <script src="js/scores.js?v=13"></script>
-  <script src="js/jump.js?v=13"></script>
-  <script src="js/dash.js?v=13" defer></script>
+  <script src="config.js?v=14"></script>
+  <script src="js/api.js?v=14"></script>
+  <script src="js/auth.js?v=14"></script>
+  <script src="js/app.js?v=14"></script>
+  <script src="js/camera.js?v=14"></script>
+  <script src="js/scores.js?v=14"></script>
+  <script src="js/jump.js?v=14"></script>
+  <script src="js/update.js?v=14"></script>
+  <script src="js/dash.js?v=14" defer></script>
 </head>
 <body>
 <header>
@@ -41,7 +42,8 @@
     <button data-page="院試">院試</button>
     <button data-page="開発">開発</button>
     <button id="menuLogout" class="mlogout">ログアウト</button>
-    <div id="menuVer" class="mver"></div>
+    <div class="mver"><span id="menuVer"></span><button type="button" id="menuUpdate" class="mupd">更新</button></div>
+    <div id="menuUpdMsg" class="mupdmsg hidden" role="status"></div>
   </nav>
 </header>
 
@@ -58,6 +60,7 @@
 </main>
 
 <main id="home" class="hidden">
+  <button type="button" id="updBar" class="updbar hidden"><span id="updBarText">新しい版があります</span><b>更新</b></button>
   <section class="card">
     <h2>あなた待ち <span id="waitCount" class="count zero">…</span></h2>
     <div id="waitBody" class="muted">読み込み中…</div>
@@ -276,5 +279,6 @@
     </div>
   </div>
 </div>
+<div id="updToast" class="updtoast hidden" role="status"></div>
 </body>
 </html>

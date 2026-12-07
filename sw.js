@@ -1,6 +1,6 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-var CACHE = 'ikkatsu-v13';
-var ASSETS = ['./', 'index.html', 'config.js?v=13', 'js/api.js?v=13', 'js/auth.js?v=13', 'js/app.js?v=13', 'js/camera.js?v=13', 'js/scores.js?v=13', 'js/jump.js?v=13', 'js/dash.js?v=13', 'css/app.css?v=13',
+var CACHE = 'ikkatsu-v14';
+var ASSETS = ['./', 'index.html', 'config.js?v=14', 'js/api.js?v=14', 'js/auth.js?v=14', 'js/app.js?v=14', 'js/camera.js?v=14', 'js/scores.js?v=14', 'js/jump.js?v=14', 'js/update.js?v=14', 'js/dash.js?v=14', 'css/app.css?v=14',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
@@ -26,4 +26,9 @@ self.addEventListener('fetch', function (e) {
   }).catch(function () {
     return caches.match(req.mode === 'navigate' ? 'index.html' : req);
   }));
+});
+
+// アプリ内の「更新」ボタンから：待機中なら今すぐ切り替える
+self.addEventListener('message', function (e) {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });

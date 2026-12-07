@@ -243,3 +243,15 @@ main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 
 /* ☰メニュー最下部の版表示 */
 #menu .mver { padding: 8px 18px 10px; font-size: 12px; color: #8e8e93; border-top: 1px solid #eee; }
+
+/* アプリ内の更新 */
+#menu .mver { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#menu button.mupd { display: inline-block; width: auto; padding: 6px 14px; font-size: 13px; border: 1px solid #0071e3;
+  border-radius: 999px; color: #0071e3; background: #fff; }
+#menu button.mupd:disabled { opacity: .5; }
+#menu .mupdmsg { padding: 0 18px 10px; font-size: 12px; color: #6e6e73; }
+.updbar { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  width: 100%; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: #eef6ff; color: #0071e3; font-size: 14px; cursor: pointer; }
+.updbar.hidden { display: none; }
+.updtoast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60;
+  background: rgba(29,29,31,.92); color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
