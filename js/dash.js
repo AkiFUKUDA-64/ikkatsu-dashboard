@@ -952,10 +952,13 @@ function renderSweep(r) {
     return '<div class="entry"><div class="top"><span class="cn">' + esc(e.name) + '</span>' + badge + '</div>' +
       '<div class="cs">' + meta.join('<br>') + '</div></div>';
   }).join('') || '応募中のものはありません';
+  var foot = [];
   if (r.entriesHidden) {
-    el.innerHTML += '<div class="gfoot" style="margin-top:8px">発表期間が過ぎた ' + r.entriesHidden + '件は表示していません' +
-      (r.announceAvgDays !== null && r.announceAvgDays !== undefined ? '（発表終了日がないものは 締切＋' + r.announceAvgDays + '日 で判断）' : '') + '</div>';
+    foot.push('発表期間が過ぎた ' + r.entriesHidden + '件' +
+      (r.announceAvgDays !== null && r.announceAvgDays !== undefined ? '（発表終了日がないものは 締切＋' + r.announceAvgDays + '日 で判断）' : ''));
   }
+  if (r.entriesHiddenPending) foot.push('締切を過ぎた応募待ち ' + r.entriesHiddenPending + '件');
+  if (foot.length) el.innerHTML += '<div class="gfoot" style="margin-top:8px">' + foot.join('、') + 'は表示していません</div>';
 }
 
 function checkedCands() {

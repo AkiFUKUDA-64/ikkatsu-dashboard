@@ -1,6 +1,6 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-var CACHE = 'ikkatsu-v19';
-var ASSETS = ['./', 'index.html', 'config.js?v=19', 'js/api.js?v=19', 'js/auth.js?v=19', 'js/app.js?v=19', 'js/camera.js?v=19', 'js/scores.js?v=19', 'js/jump.js?v=19', 'js/update.js?v=19', 'js/mdview.js?v=19', 'js/dash.js?v=19', 'css/app.css?v=19',
+var CACHE = 'ikkatsu-v20';
+var ASSETS = ['./', 'index.html', 'config.js?v=20', 'js/api.js?v=20', 'js/auth.js?v=20', 'js/app.js?v=20', 'js/camera.js?v=20', 'js/scores.js?v=20', 'js/jump.js?v=20', 'js/update.js?v=20', 'js/mdview.js?v=20', 'js/dash.js?v=20', 'css/app.css?v=20',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
