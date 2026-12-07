@@ -415,14 +415,15 @@ function renderGradDev(r) {
 
 // ---- 確認ダイアログ（送信の前に必ず出す） ----
 var confirmCb = null;
-function askConfirm(msg, okLabel, cb) {
+var confirmCancel = null;
+function askConfirm(msg, okLabel, cb, onCancel) {
   document.getElementById('confirmMsg').textContent = msg;
   document.getElementById('confirmYes').textContent = okLabel || '送信する';
-  confirmCb = cb;
+  confirmCb = cb; confirmCancel = onCancel || null;
   document.getElementById('confirmBox').classList.remove('hidden');
 }
-function closeConfirm() { document.getElementById('confirmBox').classList.add('hidden'); confirmCb = null; }
-document.getElementById('confirmNo').onclick = closeConfirm;
+function closeConfirm() { document.getElementById('confirmBox').classList.add('hidden'); confirmCb = null; confirmCancel = null; }
+document.getElementById('confirmNo').onclick = function () { var c = confirmCancel; closeConfirm(); if (c) c(); };
 document.getElementById('confirmYes').onclick = function () { var cb = confirmCb; closeConfirm(); if (cb) cb(); };
 document.getElementById('confirmBox').onclick = function (e) { if (e.target === this) closeConfirm(); };
 
@@ -722,6 +723,11 @@ document.getElementById('meetReload').onclick = loadMeetings;
 
 function meetCardHtml(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
+  var done = MeetSent.get(m.num);
+  if (done) {   // この端末から送信済み（一覧への反映待ち）：再送できないようにフォームは出さない
+    return '<section class="card sent" id="' + id + '"><h2>#' + esc(m.num) + ' ' + esc(m.title) + '</h2>' +
+      '<div class="ok" style="font-size:14px">送信済み（' + esc(done.at) + '・案 ' + esc(done.choice) + '）。統合管理での処理が終わると一覧から消えます。</div></section>';
+  }
   var h = '<section class="card" id="' + id + '"><h2>#' + esc(m.num) + ' ' + esc(m.title) + '</h2>';
   if (m.summary) h += '<div class="mt-sum">' + esc(m.summary) + '</div>';
   if (m.recommendation) h += '<div class="reco"><b>おすすめ</b>　' + esc(m.recommendation) + '</div>';
@@ -743,6 +749,7 @@ function meetCardHtml(m) {
 function bindMeetCard(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
   var card = document.getElementById(id), btn = document.getElementById(id + '_send'), out = document.getElementById(id + '_res');
+  if (!btn) return;   // 送信済みのカード（フォームなし）
   btn.onclick = function () {
     var sel = card.querySelector('input[name="' + id + '_c"]:checked');
     if (!sel) { setMsg(out, 'error', '案を選んでください'); return; }
@@ -755,27 +762,34 @@ function bindMeetCard(m) {
       (m.questions.length ? '\n質問への答え: ' + (m.questions.length - blank) + '/' + m.questions.length + '件' +
         (blank ? '（未記入 ' + blank + '件）' : '') : '') +
       '\n\nこの判断を送ります。よいですか？';
+    // 押したらすぐ無効に（確認でやめたら戻す）。同じ番号を送っている途中・送信済みなら送らない
+    if (MeetSent.inflight[m.num] || MeetSent.get(m.num)) return;
+    btn.disabled = true;
+    var restore = function () { btn.disabled = false; btn.textContent = '判断を送る'; };
     askConfirm(msg, '判断を送る', function () {
-      btn.disabled = true;
-      setMsg(out, 'muted', '送信中…');
+      if (MeetSent.inflight[m.num] || MeetSent.get(m.num)) return;
+      MeetSent.inflight[m.num] = true;
+      btn.textContent = '送信中…';
+      card.querySelectorAll('input, textarea').forEach(function (x) { x.disabled = true; });
+      setMsg(out, 'muted', '送信中…（数十秒かかることがあります。閉じずにお待ちください）');
+      var fail = function (text) {
+        delete MeetSent.inflight[m.num];
+        card.querySelectorAll('input, textarea').forEach(function (x) { x.disabled = false; });
+        restore(); setMsg(out, 'error', text);
+      };
       RUN
         .withSuccessHandler(function (r) {
-          if (r.ok) {
-            card.classList.add('sent');
-            card.querySelectorAll('input, textarea').forEach(function (x) { x.disabled = true; });
-            btn.textContent = '送信済み';
-            setMsg(out, 'ok', '送信しました（#' + r.num + ' に判断を記録）');
-          } else {
-            btn.disabled = false;
-            setMsg(out, 'error', r.error);
-          }
+          if (!r || !r.ok) return fail((r && r.error) || '送信に失敗しました');
+          delete MeetSent.inflight[m.num];
+          var at = MeetSent.stamp();
+          MeetSent.put(m.num, { at: at, choice: sel.value });
+          card.outerHTML = meetCardHtml(m);   // フォームを閉じて「送信済み」に
+          meetNotice('#' + m.num + ' の判断を送信しました（' + at + '）' + (r.duplicate ? '。少し前に同じ判断が届いていたため、今回は送り直していません' : ''));
+          loadMeetings();   // 取り直し：決定済みなら一覧から消える。残っていても「送信済み」表示になる
         })
-        .withFailureHandler(function (err) {
-          btn.disabled = false;
-          setMsg(out, 'error', '送信に失敗しました: ' + err.message);
-        })
+        .withFailureHandler(function (err) { fail('送信に失敗しました: ' + err.message); })
         .submitMeetingDecide({ num: m.num, choice: sel.value, answers: answers });
-    });
+    }, restore);
   };
 }
 
@@ -1308,4 +1322,30 @@ function guardBindItems() {
       });
     };
   }
+}
+
+// ---- 会議：送信済みの記録（この端末。30日で消す）と、送った結果の表示 ----
+var MeetSent = (function () {
+  var KEY = 'ikkatsu_meeting_sent', DAYS = 30;
+  function all() {
+    var o = {};
+    try { o = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
+    var lim = Date.now() - DAYS * 864e5, out = {};
+    Object.keys(o).forEach(function (k) { if (o[k] && o[k].t > lim) out[k] = o[k]; });
+    return out;
+  }
+  function norm(n) { return ('000' + String(n).replace(/\D/g, '')).slice(-3); }
+  return {
+    inflight: {},
+    get: function (n) { return all()[norm(n)] || null; },
+    put: function (n, v) { var o = all(); v.t = Date.now(); o[norm(n)] = v; localStorage.setItem(KEY, JSON.stringify(o)); },
+    stamp: function () {
+      var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+  };
+})();
+function meetNotice(text) {
+  var el = document.getElementById('meetNotice');
+  el.className = 'ok'; el.textContent = text;
 }
