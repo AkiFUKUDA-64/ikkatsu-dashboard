@@ -294,3 +294,12 @@ body.noscroll { overflow: hidden; }
 .grrow .grd { color: #888; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .grrow .badge { white-space: nowrap; }
 #grRecent summary { cursor: pointer; font-size: 14px; color: #0071e3; }
+
+/* ☰メニューの見出しの開閉 */
+#menu .mgroup { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; font-size: 16px; color: #1d1d1f;
+  background: #fff; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+#menu .mgroup:active { background: #f5f5f7; }
+#menu .mgroup .mchev { display: inline-block; font-size: 22px; line-height: 1; color: #8e8e93; transition: transform .15s; }
+#menu .mgroup.open .mchev { transform: rotate(90deg); }
+#menu button.msub { background: #fafafc; }
+#menu button.msub.mfold { display: none; }

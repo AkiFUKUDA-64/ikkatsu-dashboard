@@ -3,14 +3,49 @@
 // ログイン後に App.start() → loadHome() が呼ばれる。
 // ---- メニュー ----
 var menu = document.getElementById('menu');
+// 見出し（自動化・勉強・院試）は押すと中の項目を開閉する。☰を開くたびに、今いる画面のグループだけ開いた状態に戻す
+var menuGroups = [], curGroup = null;
+(function () {
+  var g = null;
+  Array.prototype.forEach.call(menu.children, function (el) {
+    if (el.classList.contains('mgroup')) {
+      var name = el.textContent.trim();
+      el.innerHTML = '<span class="mgname"></span><span class="mchev" aria-hidden="true">›</span>';
+      el.firstChild.textContent = name;
+      el.setAttribute('role', 'button'); el.tabIndex = 0;
+      g = { head: el, items: [], name: name };
+      menuGroups.push(g);
+      el.onclick = function (gg) { return function () { setGroupOpen(gg, !gg.open); }; }(g);
+      el.onkeydown = function (gg) { return function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setGroupOpen(gg, !gg.open); } }; }(g);
+    } else if (g && el.classList.contains('msub')) {
+      g.items.push(el);
+    } else {
+      g = null;
+    }
+  });
+})();
+function setGroupOpen(g, open) {
+  g.open = open;
+  g.head.classList.toggle('open', open);
+  g.head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  g.items.forEach(function (b) { b.classList.toggle('mfold', !open); });
+}
+function resetMenuGroups() {
+  menuGroups.forEach(function (g) { setGroupOpen(g, g.name === curGroup); });
+}
+resetMenuGroups();
+document.getElementById('menuHome').addEventListener('click', function () { curGroup = null; });
 document.getElementById('menuBtn').onclick = function (e) {
-  e.stopPropagation(); menu.classList.toggle('open');
+  e.stopPropagation();
+  if (!menu.classList.contains('open')) resetMenuGroups();
+  menu.classList.toggle('open');
 };
 document.addEventListener('click', function () { menu.classList.remove('open'); });
 menu.onclick = function (e) { e.stopPropagation(); };   // 見出し（自動化・勉強）を押しても閉じない
 menu.querySelectorAll('button[data-page]').forEach(function (b) {
   b.onclick = function () {
     var page = b.dataset.page;
+    curGroup = b.classList.contains('msub') ? page : null;
     document.getElementById('subTitle').textContent = page;
     document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '院試', '開発'].indexOf(page) >= 0);
     document.getElementById('gradPage').classList.toggle('hidden', page !== '院試');
@@ -29,6 +64,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
   };
 });
 document.getElementById('back').onclick = function () {
+  curGroup = null;
   document.getElementById('sub').classList.add('hidden');
   document.getElementById('home').classList.remove('hidden');
 };
