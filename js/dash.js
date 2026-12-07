@@ -84,10 +84,15 @@ function loadExamSubjects() {
       list.className = '';
       list.innerHTML = subjects.map(function (s) {
         var right = s.deliverable
-          ? '<a href="' + esc(s.deliverable.url) + '" target="_blank" rel="noopener">開く（' + esc(s.deliverable.updated) + '）</a>'
+          ? '<span class="eprt"><button class="btn small" data-epread="' + esc(s.name) + '">読む</button>' +
+            '<a href="' + esc(s.deliverable.url) + '" target="_blank" rel="noopener" class="epdrive">Drive</a>' +
+            '<span class="epupd">' + esc(s.deliverable.updated) + '</span></span>'
           : '<span class="muted">まだありません</span>';
         return '<div class="subj"><span>' + esc(s.name) + '</span>' + right + '</div>';
       }).join('') || '<span class="muted">科目フォルダがありません</span>';
+      list.querySelectorAll('[data-epread]').forEach(function (b) {
+        b.onclick = function () { openExamDoc(b.dataset.epread); };
+      });
     })
     .withFailureHandler(function (err) {
       list.className = 'error'; list.textContent = '読み込みに失敗しました: ' + err.message;
@@ -95,6 +100,36 @@ function loadExamSubjects() {
     .getExamSubjects();
 }
 document.getElementById('epReload').onclick = loadExamSubjects;
+
+// 作成済みの予想問題を画面の中で読む（Markdown と数式を整えて表示。Drive には書き込まない）
+function openExamDoc(subject) {
+  var view = document.getElementById('epView'), body = document.getElementById('epViewBody');
+  document.getElementById('epViewTitle').textContent = '予想問題：' + subject;
+  document.getElementById('epViewMeta').textContent = '';
+  body.className = 'mddoc muted'; body.textContent = '読み込み中…';
+  view.classList.remove('hidden');
+  document.body.classList.add('noscroll');
+  view.scrollTop = 0;
+  MdView.libs().catch(function () {});   // 中身を待つ間に表示用の部品も読み込んでおく
+  RUN
+    .withSuccessHandler(function (r) {
+      if (view.classList.contains('hidden')) return;
+      if (!r || !r.ok) { body.className = 'mddoc error'; body.textContent = (r && r.error) || '読み込めませんでした'; return; }
+      document.getElementById('epViewMeta').textContent = '更新 ' + r.updated;
+      MdView.render(body, r.text).then(function () { body.className = 'mddoc'; }).catch(function (e) {
+        body.className = 'mddoc'; body.innerHTML = '<p class="error">' + esc(e.message) + '（そのまま表示します）</p><pre>' + esc(r.text) + '</pre>';
+      });
+    })
+    .withFailureHandler(function (err) { body.className = 'mddoc error'; body.textContent = '読み込みに失敗しました: ' + err.message; })
+    .getExamDoc({ subject: subject });
+}
+function closeExamDoc() {
+  var view = document.getElementById('epView');
+  view.classList.add('hidden');
+  document.body.classList.remove('noscroll');
+  document.getElementById('epViewBody').textContent = '';   // 中身は閉じたら消す
+}
+document.getElementById('epViewClose').onclick = closeExamDoc;
 
 document.getElementById('epSend').onclick = function () {
   var btn = this, out = document.getElementById('epResult');

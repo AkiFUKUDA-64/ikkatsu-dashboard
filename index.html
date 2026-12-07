@@ -12,17 +12,18 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=18">
+  <link rel="stylesheet" href="css/app.css?v=19">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=18"></script>
-  <script src="js/api.js?v=18"></script>
-  <script src="js/auth.js?v=18"></script>
-  <script src="js/app.js?v=18"></script>
-  <script src="js/camera.js?v=18"></script>
-  <script src="js/scores.js?v=18"></script>
-  <script src="js/jump.js?v=18"></script>
-  <script src="js/update.js?v=18"></script>
-  <script src="js/dash.js?v=18" defer></script>
+  <script src="config.js?v=19"></script>
+  <script src="js/api.js?v=19"></script>
+  <script src="js/auth.js?v=19"></script>
+  <script src="js/app.js?v=19"></script>
+  <script src="js/camera.js?v=19"></script>
+  <script src="js/scores.js?v=19"></script>
+  <script src="js/jump.js?v=19"></script>
+  <script src="js/update.js?v=19"></script>
+  <script src="js/mdview.js?v=19"></script>
+  <script src="js/dash.js?v=19" defer></script>
 </head>
 <body>
 <header>
@@ -275,6 +276,10 @@
     </div>
   </div>
 </div>
-<div id="updToast" class="updtoast hidden" role="status"></div>
+<div id="epView" class="mdview hidden" role="dialog" aria-label="予想問題">
+    <div class="mdbar"><button id="epViewClose" class="btn secondary small">← 閉じる</button><div><div id="epViewTitle"></div><div id="epViewMeta" class="muted"></div></div></div>
+    <div id="epViewBody" class="mddoc"></div>
+  </div>
+  <div id="updToast" class="updtoast hidden" role="status"></div>
 </body>
 </html>
