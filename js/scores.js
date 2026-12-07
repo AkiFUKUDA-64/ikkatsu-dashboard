@@ -110,5 +110,5 @@
     return h;
   }
 
-  window.GradExtras = { html: function (g) { return rulesHtml(g) + scoresHtml(g); } };
+  window.GradExtras = { html: function (g) { return rulesHtml(g) + scoresHtml(g); }, rules: rulesHtml, scores: scoresHtml };
 })();

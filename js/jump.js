@@ -8,7 +8,7 @@
     sweep:        { page: '自動化', tab: 'sweep', list: 'swList' },
     report:       { page: '勉強', tab: 'report' },
     exam_predict: { page: '勉強', tab: 'ep' },
-    grad:         { page: '院試', list: 'gradBody', find: firstCard('gradBody') },
+    grad:         { page: '院試', tab: 'checkin', list: 'gradBody', find: firstCard('gradBody') },
     dev:          { page: '開発', list: 'devBody' },
     dashboard:    { page: '開発', list: 'devBody' },
     focus:        { page: '自動化', tab: 'list', list: 'autoList', find: autoCard },

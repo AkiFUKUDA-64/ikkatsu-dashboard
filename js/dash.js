@@ -19,10 +19,10 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     document.getElementById('autoPage').classList.toggle('hidden', page !== '自動化');
     document.getElementById('meetPage').classList.toggle('hidden', page !== '会議');
     // 自動化・勉強はメニューで選んだタブを開く（タブを開くと中身を読む）
-    if (b.dataset.tab) document.querySelector((page === '勉強' ? '#studyTabs' : '#autoTabs') + ' [data-tab=' + b.dataset.tab + ']').click();
+    var tabsSel = { 勉強: '#studyTabs', 自動化: '#autoTabs', 院試: '#gradTabs' }[page];
+    if (b.dataset.tab && tabsSel) document.querySelector(tabsSel + ' [data-tab=' + b.dataset.tab + ']').click();
     if (page === '会議') loadMeetings();
     if (page === '院試' || page === '開発') loadGradDev();
-    if (page === '院試') grOpen();
     document.getElementById('home').classList.add('hidden');
     document.getElementById('sub').classList.remove('hidden');
     menu.classList.remove('open');
@@ -374,6 +374,17 @@ function loadGradDev() {
 }
 document.getElementById('gradReload').onclick = function () { loadGradDev(); loadGradRecords(); };
 
+// ---- 院試：タブ切替（間違いの記録 / チェックイン / ルール / スコア） ----
+var GRAD_PANES = { rec: 'gradRecTab', checkin: 'gradCheckinTab', rules: 'gradRulesTab', scores: 'gradScoresTab' };
+document.querySelectorAll('#gradTabs button').forEach(function (b) {
+  b.onclick = function () {
+    var tab = b.dataset.tab;
+    document.querySelectorAll('#gradTabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    Object.keys(GRAD_PANES).forEach(function (k) { document.getElementById(GRAD_PANES[k]).classList.toggle('hidden', k !== tab); });
+    if (tab === 'rec') grOpen();
+  };
+});
+
 // ---- 院試：間違いの記録（grad_records.json へ1件ずつ追記。編集・削除はしない） ----
 var GR_SUBJ = { math: '線形代数', calc: '微積分', prog: 'プログラミング' };
 var GR_HINT = { math: '例：1.3 例題2・問5', calc: '例：2.1 問3', prog: '例：ABC 269 B 答え見た' };
@@ -497,8 +508,13 @@ function renderGradDev(r) {
       '<div class="gd-meta">担当: ' + esc(g.owner || '−') + (g.nextAction ? '<br>次回: ' + esc(g.nextAction.replace(/^次回[:：]\s*/, '')) : '') +
       (g.status && g.status !== 'ok' ? '<br><span class="warn">状態: ' + esc(g.status) + '</span>' : '') + '</div></section>';
   }
-  if (g && window.GradExtras) gh += GradExtras.html(g);   // 勉強ルール・英語スコア（js/scores.js）
   document.getElementById('gradBody').innerHTML = gh;
+  // 勉強ルール・英語スコア（js/scores.js）はそれぞれのタブへ
+  var rh = g && window.GradExtras ? GradExtras.rules(g) : '';
+  document.getElementById('gradRulesBody').innerHTML = rh ||
+    '<section class="card"><h2>勉強ルール</h2><p class="muted" style="margin:0">勉強ルールがまだ状態ファイルにありません</p></section>';
+  document.getElementById('gradScoresBody').innerHTML = g && window.GradExtras ? GradExtras.scores(g) :
+    '<section class="card"><h2>英語スコア</h2><p class="muted" style="margin:0">院試の情報がまだ状態ファイルにありません</p></section>';
 
   // 開発
   var dh = r.dev.map(function (it) {

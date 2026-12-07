@@ -12,18 +12,18 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=21">
+  <link rel="stylesheet" href="css/app.css?v=22">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=21"></script>
-  <script src="js/api.js?v=21"></script>
-  <script src="js/auth.js?v=21"></script>
-  <script src="js/app.js?v=21"></script>
-  <script src="js/camera.js?v=21"></script>
-  <script src="js/scores.js?v=21"></script>
-  <script src="js/jump.js?v=21"></script>
-  <script src="js/update.js?v=21"></script>
-  <script src="js/mdview.js?v=21"></script>
-  <script src="js/dash.js?v=21" defer></script>
+  <script src="config.js?v=22"></script>
+  <script src="js/api.js?v=22"></script>
+  <script src="js/auth.js?v=22"></script>
+  <script src="js/app.js?v=22"></script>
+  <script src="js/camera.js?v=22"></script>
+  <script src="js/scores.js?v=22"></script>
+  <script src="js/jump.js?v=22"></script>
+  <script src="js/update.js?v=22"></script>
+  <script src="js/mdview.js?v=22"></script>
+  <script src="js/dash.js?v=22" defer></script>
 </head>
 <body>
 <header>
@@ -40,7 +40,11 @@
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
     <button class="msub" data-page="勉強" data-tab="grade">成績</button>
-    <button data-page="院試">院試</button>
+    <div class="mgroup">院試</div>
+    <button class="msub" data-page="院試" data-tab="rec">間違いの記録</button>
+    <button class="msub" data-page="院試" data-tab="checkin">チェックイン</button>
+    <button class="msub" data-page="院試" data-tab="rules">ルール</button>
+    <button class="msub" data-page="院試" data-tab="scores">スコア</button>
     <button data-page="開発">開発</button>
     <button id="menuLogout" class="mlogout">ログアウト</button>
     <div class="mver"><span id="menuVer"></span><button type="button" id="menuUpdate" class="mupd">更新</button></div>
@@ -173,6 +177,13 @@
   </div>
 
   <div id="gradPage" class="hidden">
+    <div class="tabs" id="gradTabs">
+      <button data-tab="rec">間違いの記録</button>
+      <button data-tab="checkin" class="on">チェックイン</button>
+      <button data-tab="rules">ルール</button>
+      <button data-tab="scores">スコア</button>
+    </div>
+    <div id="gradRecTab" class="hidden">
     <section class="card" id="grCard">
       <h2>間違いの記録</h2>
       <p class="muted" style="font-size:13px;margin:0 0 10px">土曜の解き直しタスクに使われます（英語は対象外）</p>
@@ -185,8 +196,11 @@
       <div id="grResult" class="muted" style="margin-top:10px;font-size:14px"></div>
       <details id="grRecent" style="margin-top:10px"><summary>最近の記録</summary><div id="grList" class="muted">読み込み中…</div></details>
     </section>
-    <div id="gradBody"><section class="card muted">読み込み中…</section></div>
-    <section class="card">
+    </div>
+    <div id="gradCheckinTab"><div id="gradBody"><section class="card muted">読み込み中…</section></div></div>
+    <div id="gradRulesTab" class="hidden"><div id="gradRulesBody"><section class="card muted">読み込み中…</section></div></div>
+    <div id="gradScoresTab" class="hidden"><div id="gradScoresBody"><section class="card muted">読み込み中…</section></div></div>
+    <section class="card" id="gradFoot">
       <div id="gradSummary" class="muted" style="font-size:14px"></div>
       <button id="gradReload" class="btn secondary">更新</button>
     </section>
