@@ -759,8 +759,9 @@ function bindMeetCard(m) {
     var blank = answers.filter(function (a) { return !a.a; }).length;
     var opt = m.options.filter(function (o) { return o.key === sel.value; })[0];
     var msg = '#' + m.num + ' ' + m.title + '\n\n選んだ案: ' + sel.value + (opt && opt.text ? '（' + opt.text + '）' : '') +
-      (m.questions.length ? '\n質問への答え: ' + (m.questions.length - blank) + '/' + m.questions.length + '件' +
-        (blank ? '（未記入 ' + blank + '件）' : '') : '') +
+      (m.questions.length ? '\n\n質問への答え（' + (m.questions.length - blank) + '/' + m.questions.length + '件' +
+        (blank ? '・未記入 ' + blank + '件' : '') + '）\n' +
+        answers.map(function (x, i) { return circled(i) + ' ' + x.q + '\n　→ ' + (x.a || '（未記入）'); }).join('\n') : '') +
       '\n\nこの判断を送ります。よいですか？';
     // 押したらすぐ無効に（確認でやめたら戻す）。同じ番号を送っている途中・送信済みなら送らない
     if (MeetSent.inflight[m.num] || MeetSent.get(m.num)) return;
