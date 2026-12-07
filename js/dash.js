@@ -833,7 +833,6 @@ document.querySelectorAll('#autoTabs button').forEach(function (b) {
     document.querySelectorAll('#autoTabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
     document.getElementById('autoListTab').classList.toggle('hidden', tab !== 'list');
     document.getElementById('sweepTab').classList.toggle('hidden', tab !== 'sweep');
-    document.getElementById('guardTab').classList.toggle('hidden', tab !== 'guard');
     document.getElementById('rulesTab').classList.toggle('hidden', tab !== 'rules');
     if (tab === 'list') loadAutomations();
     if (tab === 'rules') { guardMsg('', ''); loadGuard(); }   // 除外ルールの編集（独立した画面）
@@ -1352,8 +1351,4 @@ function meetNotice(text) {
   el.className = 'ok'; el.textContent = text;
 }
 
-// 集中ガード → 「除外ルール」画面へ（画面の移動だけ）
-document.getElementById('guardGoEdit').onclick = function () {
-  document.querySelector('#menu button[data-page="自動化"][data-tab="rules"]').click();
-  window.scrollTo(0, 0);
-};
+

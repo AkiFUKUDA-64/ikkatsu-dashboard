@@ -12,17 +12,17 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=15">
+  <link rel="stylesheet" href="css/app.css?v=16">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=15"></script>
-  <script src="js/api.js?v=15"></script>
-  <script src="js/auth.js?v=15"></script>
-  <script src="js/app.js?v=15"></script>
-  <script src="js/camera.js?v=15"></script>
-  <script src="js/scores.js?v=15"></script>
-  <script src="js/jump.js?v=15"></script>
-  <script src="js/update.js?v=15"></script>
-  <script src="js/dash.js?v=15" defer></script>
+  <script src="config.js?v=16"></script>
+  <script src="js/api.js?v=16"></script>
+  <script src="js/auth.js?v=16"></script>
+  <script src="js/app.js?v=16"></script>
+  <script src="js/camera.js?v=16"></script>
+  <script src="js/scores.js?v=16"></script>
+  <script src="js/jump.js?v=16"></script>
+  <script src="js/update.js?v=16"></script>
+  <script src="js/dash.js?v=16" defer></script>
 </head>
 <body>
 <header>
@@ -34,7 +34,6 @@
     <div class="mgroup">自動化</div>
     <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
-    <button class="msub" data-page="自動化" data-tab="guard">集中ガード</button>
     <button class="msub rules-label" data-page="自動化" data-tab="rules">除外ルール</button>
     <div class="mgroup">勉強</div>
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
@@ -192,7 +191,6 @@
     <div class="tabs" id="autoTabs">
       <button data-tab="list" class="on">管理</button>
       <button data-tab="sweep">懸賞</button>
-      <button data-tab="guard">集中ガード</button>
       <button data-tab="rules" class="rules-label">除外ルール</button>
     </div>
     <div id="autoListTab">
@@ -220,13 +218,6 @@
       </section>
     </div>
 
-    <div id="guardTab" class="hidden">
-      <section class="card">
-        <h2>集中ガード</h2>
-        <p style="margin:0 0 4px">ルールの編集は「<span class="rules-label">除外ルール</span>」にあります（☰ 自動化 の中）。</p>
-        <button type="button" id="guardGoEdit" class="btn">「<span class="rules-label">除外ルール</span>」を開く</button>
-      </section>
-    </div>
 
     <!-- 除外ルールの編集（表示名は config.js の RULES_LABEL） -->
     <div id="rulesTab" class="hidden">
