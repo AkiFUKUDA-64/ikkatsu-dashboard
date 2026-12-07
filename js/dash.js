@@ -49,7 +49,15 @@ function loadHome() {
         body.textContent = 'いまあなた待ちのものはありません';
       } else {
         body.className = '';
-        body.innerHTML = '<ul>' + items.map(function (a) { return '<li>' + esc(a.label) + '</li>'; }).join('') + '</ul>';
+        // タップで詳しい画面へ（js/jump.js。画面を開くだけで送信はしない）。行き先が無い種類はただの文字
+        body.innerHTML = '<ul class="wait-list">' + items.map(function (a, i) {
+          return window.Jump && Jump.canGo(a)
+            ? '<li><button type="button" class="wait-go" data-i="' + i + '">' + esc(a.label) + '<span class="chev">›</span></button></li>'
+            : '<li>' + esc(a.label) + '</li>';
+        }).join('') + '</ul>';
+        body.querySelectorAll('.wait-go').forEach(function (b) {
+          b.onclick = function () { Jump.go(items[+b.dataset.i]); };
+        });
       }
     })
     .withFailureHandler(function (err) {

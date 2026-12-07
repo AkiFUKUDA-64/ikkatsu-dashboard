@@ -233,3 +233,10 @@ main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 .sc-table td { padding: 7px 4px; border-bottom: 1px solid #eee; vertical-align: middle; }
 .sc-table .n { text-align: right; font-variant-numeric: tabular-nums; }
 .sc-table th:nth-child(n+3) { text-align: right; }
+
+/* ホーム：あなた待ちのタップ移動 */
+.wait-list .wait-go { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  width: 100%; padding: 6px 0; cursor: pointer; color: #0071e3; -webkit-tap-highlight-color: rgba(0,113,227,.15); }
+.wait-list .wait-go .chev { color: #8e8e93; font-size: 20px; line-height: 1; }
+.jump-hl { animation: jumpHl 4s ease-out; }
+@keyframes jumpHl { 0%, 60% { box-shadow: 0 0 0 3px #ff9f0a; } 100% { box-shadow: 0 0 0 3px transparent; } }
