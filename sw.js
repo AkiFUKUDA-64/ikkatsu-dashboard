@@ -1,6 +1,6 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-var CACHE = 'ikkatsu-v7';
-var ASSETS = ['./', 'index.html', 'config.js?v=7', 'js/api.js?v=7', 'js/auth.js?v=7', 'js/app.js?v=7', 'js/camera.js?v=7', 'js/scores.js?v=7', 'js/jump.js?v=7', 'js/dash.js?v=7', 'css/app.css?v=7',
+var CACHE = 'ikkatsu-v8';
+var ASSETS = ['./', 'index.html', 'config.js?v=8', 'js/api.js?v=8', 'js/auth.js?v=8', 'js/app.js?v=8', 'js/camera.js?v=8', 'js/scores.js?v=8', 'js/jump.js?v=8', 'js/dash.js?v=8', 'css/app.css?v=8',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
@@ -18,8 +18,9 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;                         // API への POST は素通し
   if (new URL(req.url).origin !== self.location.origin) return;  // ほかのサイト（API・Googleログイン）は素通し
 
-  // 画面のファイルはまずネットから（更新がすぐ届くように）。つながらないときだけキャッシュを使う
-  e.respondWith(fetch(req).then(function (res) {
+  // 画面のファイルはまずネットから（更新がすぐ届くように）。つながらないときだけキャッシュを使う。
+  // cache: 'no-cache' = ブラウザのHTTPキャッシュ（Pages は10分）をそのまま使わず、毎回サーバーに更新を確かめる
+  e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
     if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req.mode === 'navigate' ? 'index.html' : req, copy); }); }
     return res;
   }).catch(function () {

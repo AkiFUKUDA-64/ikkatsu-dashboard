@@ -20,7 +20,7 @@
     only('home');
     $('menuBtn').classList.remove('hidden');
     var d = new Date(s.exp);
-    $('sessInfo').textContent = 'ログイン中（' + (d.getMonth() + 1) + '/' + d.getDate() + ' まで有効）';
+    $('sessInfo').textContent = 'ログイン中（' + (d.getMonth() + 1) + '/' + d.getDate() + ' まで有効）・画面 ' + APP_VERSION;
     loadHome();
   }
 

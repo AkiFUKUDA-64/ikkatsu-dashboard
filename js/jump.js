@@ -81,7 +81,15 @@
     if (scroll) {
       var hd = document.querySelector('header');
       var off = (hd ? hd.getBoundingClientRect().height : 0) + 8;
-      window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.pageYOffset - off));
+      var target = function () { return Math.max(0, el.getBoundingClientRect().top + window.pageYOffset - off); };
+      window.scrollTo(0, target());
+      // 念のため 0.7 秒後に一度だけ確かめ、何かでずれていたら直す（その間に触っていたら直さない）
+      var touched = false, mark = function () { touched = true; };
+      window.addEventListener('touchstart', mark, { once: true, passive: true });
+      setTimeout(function () {
+        window.removeEventListener('touchstart', mark);
+        if (!touched && Math.abs(window.pageYOffset - target()) > 4) window.scrollTo(0, target());
+      }, 700);
     }
     el.classList.remove('jump-hl'); void el.offsetWidth; el.classList.add('jump-hl');
     setTimeout(function () { el.classList.remove('jump-hl'); }, 4000);
