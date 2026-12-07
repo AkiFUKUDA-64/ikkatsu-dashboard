@@ -12,17 +12,17 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=14">
+  <link rel="stylesheet" href="css/app.css?v=15">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=14"></script>
-  <script src="js/api.js?v=14"></script>
-  <script src="js/auth.js?v=14"></script>
-  <script src="js/app.js?v=14"></script>
-  <script src="js/camera.js?v=14"></script>
-  <script src="js/scores.js?v=14"></script>
-  <script src="js/jump.js?v=14"></script>
-  <script src="js/update.js?v=14"></script>
-  <script src="js/dash.js?v=14" defer></script>
+  <script src="config.js?v=15"></script>
+  <script src="js/api.js?v=15"></script>
+  <script src="js/auth.js?v=15"></script>
+  <script src="js/app.js?v=15"></script>
+  <script src="js/camera.js?v=15"></script>
+  <script src="js/scores.js?v=15"></script>
+  <script src="js/jump.js?v=15"></script>
+  <script src="js/update.js?v=15"></script>
+  <script src="js/dash.js?v=15" defer></script>
 </head>
 <body>
 <header>
@@ -35,6 +35,7 @@
     <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
     <button class="msub" data-page="自動化" data-tab="guard">集中ガード</button>
+    <button class="msub rules-label" data-page="自動化" data-tab="rules">除外ルール</button>
     <div class="mgroup">勉強</div>
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
@@ -192,6 +193,7 @@
       <button data-tab="list" class="on">管理</button>
       <button data-tab="sweep">懸賞</button>
       <button data-tab="guard">集中ガード</button>
+      <button data-tab="rules" class="rules-label">除外ルール</button>
     </div>
     <div id="autoListTab">
     <section class="card">
@@ -200,24 +202,6 @@
       <button id="autoReload" class="btn secondary">更新</button>
     </section>
     <div id="autoList"></div>
-    <!-- 除外ルールの編集（スプレッドシート「除外ルール」） -->
-    <section class="card" id="guardEdit">
-      <h2>除外ルールの編集</h2>
-      <div class="muted" style="font-size:13px">LMS除外・院試除外・スケジュール・科目メモ・持ち物（スプレッドシート「除外ルール」）</div>
-    </section>
-      <div class="tabs small" id="guardTabs">
-        <button data-g="lms" class="on">LMS除外</button>
-        <button data-g="grad">院試除外</button>
-        <button data-g="schedule">スケジュール</button>
-        <button data-g="memo">科目メモ</button>
-        <button data-g="items">持ち物</button>
-      </div>
-      <div id="guardMsg" class="hidden" style="font-size:14px;margin:0 4px 12px"></div>
-      <div id="guardBody"><section class="card muted">読み込み中…</section></div>
-      <section class="card">
-        <div id="guardSummary" class="muted" style="font-size:14px"></div>
-        <button id="guardReload" class="btn secondary">更新</button>
-      </section>
     </div>
 
     <div id="sweepTab" class="hidden">
@@ -239,8 +223,29 @@
     <div id="guardTab" class="hidden">
       <section class="card">
         <h2>集中ガード</h2>
-        <p style="margin:0 0 4px">除外ルールの編集は 管理 にあります。</p>
-        <button type="button" id="guardGoEdit" class="btn">管理の「除外ルールの編集」を開く</button>
+        <p style="margin:0 0 4px">ルールの編集は「<span class="rules-label">除外ルール</span>」にあります（☰ 自動化 の中）。</p>
+        <button type="button" id="guardGoEdit" class="btn">「<span class="rules-label">除外ルール</span>」を開く</button>
+      </section>
+    </div>
+
+    <!-- 除外ルールの編集（表示名は config.js の RULES_LABEL） -->
+    <div id="rulesTab" class="hidden">
+      <section class="card" id="guardEdit">
+        <h2 class="rules-label">除外ルール</h2>
+        <div class="muted" style="font-size:13px">LMS除外・院試除外・スケジュール・科目メモ・持ち物を編集します（よく出る課題も）。</div>
+      </section>
+      <div class="tabs small" id="guardTabs">
+        <button data-g="lms" class="on">LMS除外</button>
+        <button data-g="grad">院試除外</button>
+        <button data-g="schedule">スケジュール</button>
+        <button data-g="memo">科目メモ</button>
+        <button data-g="items">持ち物</button>
+      </div>
+      <div id="guardMsg" class="hidden" style="font-size:14px;margin:0 4px 12px"></div>
+      <div id="guardBody"><section class="card muted">読み込み中…</section></div>
+      <section class="card">
+        <div id="guardSummary" class="muted" style="font-size:14px"></div>
+        <button id="guardReload" class="btn secondary">更新</button>
       </section>
     </div>
   </div>
