@@ -56,7 +56,7 @@
   // 例: RUN.withSuccessHandler(f).withFailureHandler(g).getSweep()
   var FN_ACTION = {
     getUserActions: 'user_actions', getAutomations: 'automations', getSweep: 'sweep', getMeetings: 'meetings',
-    getExamSubjects: 'exam_subjects', getExamDoc: 'exam_doc', getGradRecords: 'grad_records', gradRecordAdd: 'grad_record_add', getGrades: 'grades', getReports: 'reports', getGradDev: 'grad_dev', getGuard: 'guard',
+    getExamSubjects: 'exam_subjects', getExamDoc: 'exam_doc', getGradRecords: 'grad_records', gradRecordAdd: 'grad_record_add', gradRecordEdit: 'grad_record_edit', gradRecordDelete: 'grad_record_delete', getGrades: 'grades', getReports: 'reports', getGradDev: 'grad_dev', getGuard: 'guard',
     submitSweepApprove: 'sweep_approve', submitMeetingDecide: 'meeting_decide', submitMeetingPropose: 'meeting_propose',
     submitReportStart: 'report_start', submitReportApprove: 'report_approve', submitExamPredict: 'exam_predict',
     saveReportImage: 'report_image_save', captureSave: 'capture_save',

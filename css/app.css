@@ -303,3 +303,13 @@ body.noscroll { overflow: hidden; }
 #menu .mgroup.open .mchev { transform: rotate(90deg); }
 #menu button.msub { background: #fafafc; }
 #menu button.msub.mfold { display: none; }
+
+/* 院試：最近の記録の編集・削除 */
+.grrow .grlb { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.grrow .gred { flex: none; margin-left: auto; padding: 4px 10px; font-size: 13px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #333; }
+.grrow.editing { background: #f5f7ff; }
+.gredit { padding: 8px 0 12px; border-bottom: 1px solid #eee; }
+.gredit .gre-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.gredit .gre-btns .btn { flex: 1; min-width: 90px; }
+.gredit .gredel { color: #c62828; border-color: #e0a0a0; background: #fff; }
+#greMsg { margin-top: 8px; font-size: 13px; }

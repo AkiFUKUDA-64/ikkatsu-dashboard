@@ -421,7 +421,7 @@ document.querySelectorAll('#gradTabs button').forEach(function (b) {
   };
 });
 
-// ---- 院試：間違いの記録（grad_records.json へ1件ずつ追記。編集・削除はしない） ----
+// ---- 院試：間違いの記録（grad_records.json へ1件ずつ追記。最近の記録から1件ずつ編集・削除もできる） ----
 var GR_SUBJ = { math: '線形代数', calc: '微積分', prog: 'プログラミング' };
 var GR_HINT = { math: '例：1.3 例題2・問5', calc: '例：2.1 問3', prog: '例：ABC 269 B 答え見た' };
 var gr = { subject: '', nonce: '', busy: false };
@@ -479,20 +479,125 @@ document.getElementById('grSend').onclick = function () {
       .gradRecordAdd(req);
   }, function () { gr.busy = false; grRefresh(); });
 };
+// 最近の記録：各行の「編集」で日付・科目・内容を直す／削除する。どの1件かは並び位置＋元の中身で API が照合する
+var grRows = [], grEdit = { i: -1, subject: '', nonce: '', busy: false };
 function loadGradRecords() {
   var el = document.getElementById('grList');
   RUN
     .withSuccessHandler(function (r) {
       if (!r || !r.ok) { el.className = 'error'; el.textContent = (r && r.error) || '読み込めませんでした'; return; }
       el.className = '';
-      el.innerHTML = r.records.map(function (x) {
-        return '<div class="grrow"><span class="grd">' + esc(x.date.slice(5).replace('-', '/')) + '</span><span class="badge">' +
-          esc(GR_SUBJ[x.subject] || x.subject) + '</span><span>' + esc(x.label) + '</span></div>';
+      grRows = r.records;
+      grEdit.i = -1;
+      el.innerHTML = r.records.map(function (x, k) {
+        return '<div class="grrow" data-k="' + k + '"><span class="grd">' + esc(x.date.slice(5).replace('-', '/')) + '</span><span class="badge">' +
+          esc(GR_SUBJ[x.subject] || x.subject) + '</span><span class="grlb">' + esc(x.label) + '</span>' +
+          '<button type="button" class="gred" data-k="' + k + '" aria-label="この記録を編集">編集</button></div>';
       }).join('') || '<span class="muted">まだありません</span>';
-      if (r.total > r.records.length) el.innerHTML += '<div class="muted" style="font-size:12px;margin-top:4px">ほか ' + (r.total - r.records.length) + '件</div>';
+      if (r.total > r.records.length) el.innerHTML += '<div class="muted" style="font-size:12px;margin-top:4px">ほか ' + (r.total - r.records.length) + '件（編集できるのは表示中の記録）</div>';
     })
     .withFailureHandler(function (err) { el.className = 'error'; el.textContent = '読み込みに失敗しました: ' + err.message; })
     .getGradRecords({ limit: 15 });
+}
+document.getElementById('grList').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (!b || grEdit.busy) return;
+  if (b.classList.contains('gred')) return grEditOpen(Number(b.dataset.k));
+  if (b.dataset.es) { grEdit.subject = b.dataset.es; grEditChanged(); return; }
+  if (b.classList.contains('grecancel')) { grEditClose(); return; }
+  if (b.classList.contains('gresave')) return grEditSave();
+  if (b.classList.contains('gredel')) return grEditDelete();
+});
+function grEditOpen(k) {
+  grEditClose();
+  var x = grRows[k];
+  if (!x) return;
+  grEdit = { i: k, subject: GR_SUBJ[x.subject] ? x.subject : '', nonce: '', busy: false };
+  var row = document.querySelector('#grList .grrow[data-k="' + k + '"]');
+  var f = document.createElement('div');
+  f.className = 'gredit';
+  f.innerHTML = '<label class="grl">日付<input type="date" class="gre-date"></label>' +
+    '<div class="tabs grsubj">' + Object.keys(GR_SUBJ).map(function (s) { return '<button type="button" data-es="' + s + '">' + GR_SUBJ[s] + '</button>'; }).join('') + '</div>' +
+    '<label class="grl">内容<input type="text" class="gre-label" maxlength="200" autocomplete="off"></label>' +
+    '<div class="gre-btns"><button type="button" class="btn gresave">変更を保存</button><button type="button" class="btn grecancel">やめる</button>' +
+    '<button type="button" class="btn gredel">削除</button></div><div id="greMsg" class="muted"></div>';
+  row.classList.add('editing');
+  row.after(f);
+  f.querySelector('.gre-date').value = x.date;
+  f.querySelector('.gre-label').value = x.label;
+  f.querySelector('.gre-date').oninput = grEditChanged;
+  f.querySelector('.gre-label').oninput = grEditChanged;
+  grEditRefresh();
+}
+function grEditClose() {
+  var f = document.querySelector('#grList .gredit');
+  if (f) f.remove();
+  document.querySelectorAll('#grList .grrow.editing').forEach(function (r) { r.classList.remove('editing'); });
+  grEdit = { i: -1, subject: '', nonce: '', busy: false };
+}
+function grEditForm() { return document.querySelector('#grList .gredit'); }
+function grEditVals() {
+  var f = grEditForm();
+  return { date: f.querySelector('.gre-date').value, subject: grEdit.subject, label: f.querySelector('.gre-label').value.replace(/\s+/g, ' ').trim() };
+}
+function grEditChanged() { grEdit.nonce = ''; grEditRefresh(); }   // 中身が変わったら別の送信として扱う
+function grEditRefresh() {
+  var f = grEditForm();
+  if (!f) return;
+  var v = grEditVals(), x = grRows[grEdit.i];
+  f.querySelectorAll('[data-es]').forEach(function (b) { b.classList.toggle('on', b.dataset.es === grEdit.subject); b.disabled = grEdit.busy; });
+  var same = x && v.date === x.date && v.subject === x.subject && v.label === x.label;
+  f.querySelector('.gresave').disabled = grEdit.busy || !v.date || !v.subject || !v.label || same;
+  f.querySelector('.gredel').disabled = grEdit.busy;
+  f.querySelector('.grecancel').disabled = grEdit.busy;
+  f.querySelector('.gre-date').disabled = f.querySelector('.gre-label').disabled = grEdit.busy;
+}
+function grDesc(x) { return x.date + ' ' + (GR_SUBJ[x.subject] || x.subject) + '「' + x.label + '」'; }
+/** 編集・削除の送信。照合のため元の中身 (match) と位置 (i) を一緒に送る */
+function grEditSend(fn, req, doneText) {
+  var msg = document.getElementById('greMsg'), x = grRows[grEdit.i];
+  if (!grEdit.nonce) grEdit.nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  req.i = x.i; req.match = { date: x.date, subject: x.subject, label: x.label }; req.nonce = grEdit.nonce;
+  grEdit.busy = true; grEditRefresh();
+  setMsg(msg, 'muted', '送信中…');
+  RUN
+    .withSuccessHandler(function (r) {
+      grEdit.busy = false;
+      if (!r || !r.ok) {
+        if (r && r.stale) {   // 位置や中身がずれていた：何も書いていない。一覧を読み直す（フォームは閉じるので、上の結果欄に出す）
+          setMsg(document.getElementById('grResult'), 'error', r.error);
+          loadGradRecords();
+          return;
+        }
+        setMsg(msg, 'error', (r && r.error) || 'できませんでした');
+        grEditRefresh();
+        return;
+      }
+      setMsg(document.getElementById('grResult'), 'ok', doneText);
+      loadGradRecords();
+    })
+    .withFailureHandler(function (err) {
+      // 届いたかどうか分からないので nonce は残す（もう一度押しても二重にならない）
+      grEdit.busy = false;
+      setMsg(msg, 'error', '届いたか確かめられませんでした: ' + err.message + '（もう一度押しても二重にはなりません）');
+      grEditRefresh();
+    })[fn](req);
+}
+function grEditSave() {
+  var x = grRows[grEdit.i], v = grEditVals();
+  if (!x || !v.date || !v.subject || !v.label) return;
+  grEdit.busy = true; grEditRefresh();
+  askConfirm('この記録を書き換えます。\n\n変更前: ' + grDesc(x) + '\n変更後: ' + grDesc(v), '変更する', function () {
+    grEditSend('gradRecordEdit', { date: v.date, subject: v.subject, label: v.label }, '変更しました: ' + grDesc(v));
+  }, function () { grEdit.busy = false; grEditRefresh(); });
+}
+function grEditDelete() {
+  var x = grRows[grEdit.i];
+  if (!x) return;
+  grEdit.busy = true; grEditRefresh();
+  askConfirm('この記録を削除します。削除は取り消せません。\n\n' + grDesc(x), '削除する', function () {
+    grEditSend('gradRecordDelete', {}, '削除しました: ' + grDesc(x));
+  }, function () { grEdit.busy = false; grEditRefresh(); });
 }
 document.getElementById('devReload').onclick = loadGradDev;
 
@@ -587,7 +692,7 @@ function askConfirm(msg, okLabel, cb, onCancel) {
 function closeConfirm() { document.getElementById('confirmBox').classList.add('hidden'); confirmCb = null; confirmCancel = null; }
 document.getElementById('confirmNo').onclick = function () { var c = confirmCancel; closeConfirm(); if (c) c(); };
 document.getElementById('confirmYes').onclick = function () { var cb = confirmCb; closeConfirm(); if (cb) cb(); };
-document.getElementById('confirmBox').onclick = function (e) { if (e.target === this) closeConfirm(); };
+document.getElementById('confirmBox').onclick = function (e) { if (e.target === this) document.getElementById('confirmNo').click(); };
 
 function setMsg(el, cls, text) { el.className = cls; el.textContent = text; }
 function circled(i) { return i < 20 ? String.fromCharCode(0x2460 + i) : '(' + (i + 1) + ')'; }
