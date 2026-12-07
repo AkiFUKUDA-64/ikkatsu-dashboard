@@ -63,7 +63,8 @@
     guardRuleSet: 'guard_rule_set', guardRuleAdd: 'guard_rule_add', guardRuleEdit: 'guard_rule_edit',
     guardRuleDelete: 'guard_rule_delete', guardRecurringSet: 'guard_recurring_set',
     guardScheduleSave: 'guard_schedule_save', guardScheduleDelete: 'guard_schedule_delete',
-    guardMemoSave: 'guard_memo_save', guardMemoDelete: 'guard_memo_delete'
+    guardMemoSave: 'guard_memo_save', guardMemoDelete: 'guard_memo_delete',
+    guardItemSet: 'guard_item_set', guardItemSave: 'guard_item_save', guardItemDelete: 'guard_item_delete'
   };
   function toParams(fn, arg) {
     if (fn === 'guardMemoDelete') return { subject: String(arg || '') };

@@ -1001,10 +1001,12 @@ function renderGuard() {
   var t = guard.tab, html;
   if (t === 'lms' || t === 'grad') html = guardRulesHtml(t);
   else if (t === 'schedule') html = guardSchedHtml();
+  else if (t === 'items') html = guardItemsHtml();
   else html = guardMemoHtml();
   document.getElementById('guardBody').innerHTML = html;
   if (t === 'lms' || t === 'grad') guardBindRules(t);
   else if (t === 'schedule') guardBindSched();
+  else if (t === 'items') guardBindItems();
   else guardBindMemo();
 }
 
@@ -1235,6 +1237,74 @@ function guardBindMemo() {
     document.getElementById('gmDel').onclick = function () {
       askConfirm('「科目メモ」から「' + orig + '」の行を削除します。\n\nよいですか？', '削除する', function () {
         guardCall('guardMemoDelete', orig, '削除しました: ' + orig);
+      });
+    };
+  }
+}
+
+// --- 持ち物（シート「持ち物」: 有効 | 種別 | 条件 | 持ち物 | メモ）。科目メモと同じ扱い＋有効スイッチ ---
+// 行は「種別＋条件＋持ち物」で特定する（同じ科目の行が複数ある）
+function guardItemKey(r) { return { kind: r.kind, cond: r.cond, item: r.item }; }
+function guardItemName(r) { return (r.cond || r.kind) + '／' + r.item; }
+function guardItemsHtml() {
+  var rows = guard.data.items || [], ed = guard.edit && guard.edit.kind === 'items' ? guard.edit.i : -1;
+  var on = rows.filter(function (r) { return r.enabled; }).length;
+  var h = '<section class="card"><h2>持ち物 <span class="count' + (on ? '' : ' zero') + '">有効 ' + on + '件</span></h2>' +
+    '<div class="muted" style="font-size:13px;margin-bottom:4px">その日の予定（科目など）に合わせて持ち物を知らせます。スイッチで有効を切り替えます。</div>';
+  h += rows.length ? rows.map(function (r, i) {
+    var sub = [];
+    if (r.kind !== '科目') sub.push('種別: ' + r.kind);
+    if (r.memo) sub.push(r.memo);
+    return '<div class="grule' + (r.enabled ? '' : ' off') + (i === ed ? ' editing' : '') + '">' +
+      '<label class="sw"><input type="checkbox" data-it="' + i + '"' + (r.enabled ? ' checked' : '') + ' aria-label="有効"><span></span></label>' +
+      '<div class="body"><div class="cn">' + esc(r.cond || r.kind) + '</div>' +
+      '<div class="cs"><b>' + esc(r.item) + '</b>' + (sub.length ? '<br>' + sub.map(esc).join('<br>') : '') + '</div>' +
+      '<div class="gbtns"><button type="button" class="mini" data-ied="' + i + '">編集</button></div></div></div>';
+  }).join('') : '<p class="muted" style="font-size:14px">まだありません</p>';
+  h += '</section>';
+  var r = ed >= 0 ? rows[ed] : { kind: '科目', cond: '', item: '', memo: '' };
+  var uniq = function (a) { return a.filter(function (x, i) { return x && a.indexOf(x) === i; }); };
+  h += '<section class="card" id="giForm"><h2>' + (ed >= 0 ? '持ち物を編集' : '持ち物を追加') + '</h2>' +
+    '<label class="field" for="giKind">種別<span class="req">必須</span></label><input type="text" id="giKind" list="giKindList" value="' + esc(r.kind) + '">' +
+    guardDatalist('giKindList', uniq(['科目', '常時'].concat(rows.map(function (x) { return x.kind; })))) +
+    '<label class="field" for="giCond">条件（科目名）</label><input type="text" id="giCond" list="giCondList" value="' + esc(r.cond) + '">' +
+    guardDatalist('giCondList', uniq(rows.map(function (x) { return x.cond; }).concat((guard.data.memos || []).map(function (x) { return x.subject; })))) +
+    '<label class="field" for="giItem">持ち物<span class="req">必須</span></label><input type="text" id="giItem" value="' + esc(r.item) + '">' +
+    '<label class="field" for="giMemo">メモ</label><textarea id="giMemo">' + esc(r.memo) + '</textarea>' +
+    '<button type="button" class="btn" id="giSave">' + (ed >= 0 ? '保存する' : '追加する（有効で末尾に）') + '</button>' +
+    (ed >= 0 ? '<button type="button" class="btn secondary" id="giDel" style="color:#d70015">この持ち物を削除</button>' +
+      '<button type="button" class="btn secondary" id="giCancel">編集をやめる</button>' : '') + '</section>';
+  return h;
+}
+function guardBindItems() {
+  var rows = guard.data.items || [], ed = guard.edit && guard.edit.kind === 'items' ? guard.edit.i : -1;
+  document.querySelectorAll('#guardBody [data-it]').forEach(function (cb) {
+    cb.onchange = function () {
+      var r = rows[+cb.dataset.it];
+      guardCall('guardItemSet', { key: guardItemKey(r), enabled: cb.checked },
+        (cb.checked ? '有効にしました: ' : '無効にしました: ') + guardItemName(r));
+    };
+  });
+  document.querySelectorAll('#guardBody [data-ied]').forEach(function (b) {
+    b.onclick = function () {
+      guard.edit = { kind: 'items', i: +b.dataset.ied }; guardMsg('', ''); renderGuard();
+      var f = document.getElementById('giForm'); if (f.scrollIntoView) f.scrollIntoView({ behavior: 'smooth' });
+    };
+  });
+  var orig = ed >= 0 ? guardItemKey(rows[ed]) : null;
+  document.getElementById('giSave').onclick = function () {
+    var v = function (id) { return document.getElementById(id).value.trim(); };
+    var row = { kind: v('giKind'), cond: v('giCond'), item: v('giItem'), memo: v('giMemo') };
+    if (!row.kind) { guardMsg('error', '種別を入れてください'); return; }
+    if (!row.item) { guardMsg('error', '持ち物を入れてください'); return; }
+    if (row.kind === '科目' && !row.cond) { guardMsg('error', '種別が「科目」のときは条件（科目名）を入れてください'); return; }
+    guardCall('guardItemSave', { orig: orig, row: row }, (orig ? '保存しました: ' : '追加しました: ') + guardItemName(row), true);
+  };
+  if (ed >= 0) {
+    document.getElementById('giCancel').onclick = function () { guard.edit = null; guardMsg('', ''); renderGuard(); };
+    document.getElementById('giDel').onclick = function () {
+      askConfirm('「持ち物」から「' + guardItemName(orig) + '」の行を削除します。\n\nよいですか？', '削除する', function () {
+        guardCall('guardItemDelete', orig, '削除しました: ' + guardItemName(orig));
       });
     };
   }
