@@ -24,7 +24,15 @@
     loadHome();
   }
 
-  window.App = { start: start, showLogin: showLogin };
+  // 短いお知らせ（下の帯。4秒で消える）
+  function note(text) {
+    var el = $('updToast');
+    if (!el) return;
+    el.textContent = text; el.classList.remove('hidden');
+    clearTimeout(note.t); note.t = setTimeout(function () { el.classList.add('hidden'); }, 4000);
+  }
+
+  window.App = { start: start, showLogin: showLogin, note: note };
 
   document.addEventListener('DOMContentLoaded', function () {
     // 「ルール」画面の表示名を1か所（config.js の RULES_LABEL）から入れる

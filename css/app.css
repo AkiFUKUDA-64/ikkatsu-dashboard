@@ -313,3 +313,11 @@ body.noscroll { overflow: hidden; }
 .gredit .gre-btns .btn { flex: 1; min-width: 90px; }
 .gredit .gredel { color: #c62828; border-color: #e0a0a0; background: #fff; }
 #greMsg { margin-top: 8px; font-size: 13px; }
+
+/* v25: 前回の表示を出したまま裏で最新を読み込んでいる間の印（api.js が html に .stale を付ける） */
+html.stale header::after {
+  content: '前回の表示・更新中…'; position: absolute; right: 56px; top: 50%; transform: translateY(-50%);
+  font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+  background: #fff4d6; color: #8a5a00; border: 1px solid #f0d08a; pointer-events: none; white-space: nowrap;
+}
+#confirmYes.hidden { display: none; }

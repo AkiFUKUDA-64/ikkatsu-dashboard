@@ -49,13 +49,34 @@
     }).catch(function () {}));
   }
 
+  // 公開中の版が いま動いている版と同じで、待機中の SW も無ければ、読み込み直さずに「最新です」とだけ出す。
+  // 新しい版があるときだけ SW を更新 → 画面のキャッシュを消す → 読み込み直す。
   var running = false;
+  function waitingSW() {
+    if (!('serviceWorker' in navigator)) return Promise.resolve(false);
+    return within(3000, navigator.serviceWorker.getRegistration().then(function (reg) { return !!(reg && reg.waiting); })
+      .catch(function () { return false; })).then(function (w) { return !!w; });
+  }
   function run() {
     if (running) return;
     running = true;
     status('更新を確認中…');
     $('menuUpdate').disabled = true;
-    latest().then(function (v) {
+    Promise.all([latest(), waitingSW()]).then(function (r) {
+      var v = r[0], waiting = r[1];
+      if (!v) {
+        running = false; $('menuUpdate').disabled = false;
+        status('更新を確認できませんでした（通信状況を確かめてください）');
+        return;
+      }
+      if (v === APP_VERSION && !waiting) {
+        running = false; $('menuUpdate').disabled = false;
+        status('');
+        $('updBar').classList.add('hidden');
+        toast('最新です（' + APP_VERSION + '）');
+        return;
+      }
+      status('更新しています…');
       try { sessionStorage.setItem(KEY, APP_VERSION); } catch (e) {}
       return updateSW().then(clearCaches).then(function () { location.reload(); });
     });

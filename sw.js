@@ -1,30 +1,47 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-var CACHE = 'ikkatsu-v24';
-var ASSETS = ['./', 'index.html', 'config.js?v=24', 'js/api.js?v=24', 'js/auth.js?v=24', 'js/app.js?v=24', 'js/camera.js?v=24', 'js/scores.js?v=24', 'js/jump.js?v=24', 'js/update.js?v=24', 'js/mdview.js?v=24', 'js/dash.js?v=24', 'css/app.css?v=24',
+// v25：キャッシュを先に出して裏で更新する。
+// ・?v= 付きのファイルは版ごとに別URLなので、キャッシュをそのまま使う（取り直さない）
+// ・画面そのもの・manifest・アイコンはキャッシュをすぐ返し、裏でネットから取り直して入れ替える（次に開いたときに新しい版）
+// ・version.json は「更新」の判定用なので毎回ネットから（触らない）
+var CACHE = 'ikkatsu-v25';
+var ASSETS = ['./', 'index.html', 'config.js?v=25', 'js/api.js?v=25', 'js/auth.js?v=25', 'js/app.js?v=25', 'js/camera.js?v=25', 'js/scores.js?v=25', 'js/jump.js?v=25', 'js/update.js?v=25', 'js/mdview.js?v=25', 'js/dash.js?v=25', 'css/app.css?v=25',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); }));
+  // cache: 'reload' = ブラウザのHTTPキャッシュ（Pages は10分）を通さず、いまの版を入れる
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: 'reload' }); }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    return Promise.all(keys.filter(function (k) { return /^ikkatsu-/.test(k) && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
+
+function keyOf(req) { return req.mode === 'navigate' ? 'index.html' : req; }
+
+function fromNetwork(req) {
+  return fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
+    if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(keyOf(req), copy); }); }
+    return res;
+  });
+}
 
 self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET') return;                         // API への POST は素通し
-  if (new URL(req.url).origin !== self.location.origin) return;  // ほかのサイト（API・Googleログイン）は素通し
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;  // ほかのサイト（API・Googleログイン）は素通し
+  if (/\/version\.json$/.test(url.pathname)) return;   // 版の確認は毎回ネット
 
-  // 画面のファイルはまずネットから（更新がすぐ届くように）。つながらないときだけキャッシュを使う。
-  // cache: 'no-cache' = ブラウザのHTTPキャッシュ（Pages は10分）をそのまま使わず、毎回サーバーに更新を確かめる
-  e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
-    if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req.mode === 'navigate' ? 'index.html' : req, copy); }); }
-    return res;
-  }).catch(function () {
-    return caches.match(req.mode === 'navigate' ? 'index.html' : req);
+  e.respondWith(caches.match(keyOf(req), { ignoreSearch: req.mode === 'navigate' }).then(function (hit) {
+    if (hit) {
+      if (!url.searchParams.has('v')) e.waitUntil(fromNetwork(req).catch(function () {}));
+      return hit;
+    }
+    return fromNetwork(req).catch(function () { return caches.match(keyOf(req), { ignoreSearch: true }); });
   }));
 });
 

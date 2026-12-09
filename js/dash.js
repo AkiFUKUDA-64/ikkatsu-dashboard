@@ -107,10 +107,10 @@ function loadHome() {
 }
 
 // ---- 勉強：予想問題 ----
-function loadExamSubjects() {
+function loadExamSubjects(force) {
   var list = document.getElementById('epList');
   list.className = 'muted'; list.textContent = '読み込み中…';
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(function (subjects) {
       var sel = document.getElementById('epSubject');
       var cur = sel.value;
@@ -136,7 +136,7 @@ function loadExamSubjects() {
     })
     .getExamSubjects();
 }
-document.getElementById('epReload').onclick = loadExamSubjects;
+document.getElementById('epReload').onclick = function () { loadExamSubjects(true); };
 
 // 作成済みの予想問題を画面の中で読む（Markdown と数式を整えて表示。Drive には書き込まない）
 function openExamDoc(subject) {
@@ -198,10 +198,10 @@ document.getElementById('epSend').onclick = function () {
 };
 
 // ---- 自動化 ----
-function loadAutomations() {
+function loadAutomations(force) {
   var sum = document.getElementById('autoSummary'), late = document.getElementById('autoLate');
   sum.className = 'muted'; sum.textContent = '読み込み中…';
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(function (r) {
       late.textContent = '遅れ ' + r.lateCount + '件';
       late.classList.toggle('zero', r.lateCount === 0);
@@ -224,7 +224,7 @@ function loadAutomations() {
     })
     .getAutomations();
 }
-document.getElementById('autoReload').onclick = loadAutomations;
+document.getElementById('autoReload').onclick = function () { loadAutomations(true); };
 
 // ---- 勉強：タブ切替（予想問題 / 成績確認） ----
 document.querySelectorAll('#studyTabs button').forEach(function (b) {
@@ -397,9 +397,9 @@ function semHtml(sem, cum) {
 }
 
 // ---- 院試・開発（見るだけ） ----
-function loadGradDev() {
+function loadGradDev(force) {
   ['grad', 'dev'].forEach(function (k) { setMsg(document.getElementById(k + 'Summary'), 'muted', '読み込み中…'); });
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(renderGradDev)
     .withFailureHandler(function (err) {
       ['grad', 'dev'].forEach(function (k) {
@@ -408,7 +408,7 @@ function loadGradDev() {
     })
     .getGradDev();
 }
-document.getElementById('gradReload').onclick = function () { loadGradDev(); loadGradRecords(); };
+document.getElementById('gradReload').onclick = function () { loadGradDev(true); loadGradRecords(true); };
 
 // ---- 院試：タブ切替（間違いの記録 / チェックイン / ルール / スコア） ----
 var GRAD_PANES = { rec: 'gradRecTab', checkin: 'gradCheckinTab', rules: 'gradRulesTab', scores: 'gradScoresTab' };
@@ -481,9 +481,9 @@ document.getElementById('grSend').onclick = function () {
 };
 // 最近の記録：各行の「編集」で日付・科目・内容を直す／削除する。どの1件かは並び位置＋元の中身で API が照合する
 var grRows = [], grEdit = { i: -1, subject: '', nonce: '', busy: false };
-function loadGradRecords() {
+function loadGradRecords(force) {
   var el = document.getElementById('grList');
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(function (r) {
       if (!r || !r.ok) { el.className = 'error'; el.textContent = (r && r.error) || '読み込めませんでした'; return; }
       el.className = '';
@@ -599,7 +599,7 @@ function grEditDelete() {
     grEditSend('gradRecordDelete', {}, '削除しました: ' + grDesc(x));
   }, function () { grEdit.busy = false; grEditRefresh(); });
 }
-document.getElementById('devReload').onclick = loadGradDev;
+document.getElementById('devReload').onclick = function () { loadGradDev(true); };
 
 function gdSec(label, value) {
   return value ? '<div class="gd-sec"><div class="lbl">' + label + '</div>' + gdBullets(value) + '</div>' : '';
@@ -683,10 +683,14 @@ function renderGradDev(r) {
 // ---- 確認ダイアログ（送信の前に必ず出す） ----
 var confirmCb = null;
 var confirmCancel = null;
+// 前回の表示を出して裏で取り直している間（DataStale）は送らせない：古い内容を見て送るのを防ぐ
 function askConfirm(msg, okLabel, cb, onCancel) {
-  document.getElementById('confirmMsg').textContent = msg;
+  var stale = window.DataStale && DataStale();
+  document.getElementById('confirmMsg').textContent = stale
+    ? '最新の内容を読み込み中です。表示が更新されてから、もう一度押してください。' : msg;
   document.getElementById('confirmYes').textContent = okLabel || '送信する';
-  confirmCb = cb; confirmCancel = onCancel || null;
+  document.getElementById('confirmYes').classList.toggle('hidden', !!stale);
+  confirmCb = stale ? null : cb; confirmCancel = onCancel || null;
   document.getElementById('confirmBox').classList.remove('hidden');
 }
 function closeConfirm() { document.getElementById('confirmBox').classList.add('hidden'); confirmCb = null; confirmCancel = null; }
@@ -770,10 +774,10 @@ function pickerSave(pid, folderId, progress, done) {
 
 // ---- 勉強：レポート ----
 var RP_STATE_CLASS = { '黒豆承認待ち': 'wait', '黒豆・Claude意見反映中': 'wait', '完了': 'done' };
-function loadReports() {
+function loadReports(force) {
   var sum = document.getElementById('rpSummary');
   setMsg(sum, 'muted', '読み込み中…');
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(renderReports)
     .withFailureHandler(function (err) {
       setMsg(sum, 'error', '読み込みに失敗しました: ' + err.message);
@@ -782,7 +786,7 @@ function loadReports() {
     })
     .getReports();
 }
-document.getElementById('rpReload').onclick = loadReports;
+document.getElementById('rpReload').onclick = function () { loadReports(true); };
 
 function renderReports(r) {
   var cnt = document.getElementById('rpCount');
@@ -968,10 +972,10 @@ function bindStartRow(t, id, pid) {
 }
 
 // ---- 会議：判断待ち ----
-function loadMeetings() {
+function loadMeetings(force) {
   var sum = document.getElementById('meetSummary'), cnt = document.getElementById('meetCount');
   setMsg(sum, 'muted', '読み込み中…');
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(function (r) {
       cnt.textContent = r.items.length + '件';
       cnt.classList.toggle('zero', r.items.length === 0);
@@ -986,7 +990,7 @@ function loadMeetings() {
     })
     .getMeetings();
 }
-document.getElementById('meetReload').onclick = loadMeetings;
+document.getElementById('meetReload').onclick = function () { loadMeetings(true); };
 
 function meetCardHtml(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
@@ -1116,10 +1120,10 @@ function shortDate(s) {
   return m ? (+m[2]) + '/' + (+m[3]) + (m[4] ? ' ' + m[4] : '') : String(s || '');
 }
 
-function loadSweep() {
+function loadSweep(force) {
   var sum = document.getElementById('swSummary');
   setMsg(sum, 'muted', '読み込み中…');
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(renderSweep)
     .withFailureHandler(function (err) {
       setMsg(sum, 'error', '読み込みに失敗しました: ' + err.message);
@@ -1127,7 +1131,7 @@ function loadSweep() {
     })
     .getSweep();
 }
-document.getElementById('swReload').onclick = loadSweep;
+document.getElementById('swReload').onclick = function () { loadSweep(true); };
 
 function renderSweep(r) {
   swCands = r.candidates;
@@ -1250,10 +1254,10 @@ function guardMsg(cls, text) {
   var el = document.getElementById('guardMsg');
   el.className = cls + (text ? '' : ' hidden'); el.textContent = text || '';
 }
-function loadGuard() {
+function loadGuard(force) {
   var sum = document.getElementById('guardSummary');
   sum.className = 'muted'; sum.textContent = '読み込み中…';
-  RUN
+  RUN.withForce(force === true)
     .withSuccessHandler(function (r) {
       guard.data = r;
       sum.innerHTML = esc(r.checkedAt) + ' 時点・<a href="' + esc(r.sheetUrl) + '" target="_blank" rel="noopener" style="color:#0071e3;text-decoration:none">シートを開く</a>';
@@ -1262,7 +1266,7 @@ function loadGuard() {
     .withFailureHandler(function (err) { setMsg(sum, 'error', '読み込みに失敗しました: ' + err.message); })
     .getGuard();
 }
-document.getElementById('guardReload').onclick = function () { guardMsg('', ''); loadGuard(); };
+document.getElementById('guardReload').onclick = function () { guardMsg('', ''); loadGuard(true); };
 document.querySelectorAll('#guardTabs button').forEach(function (b) {
   b.onclick = function () {
     guard.tab = b.dataset.g; guard.edit = null; guardMsg('', '');
