@@ -77,33 +77,38 @@ function esc(s) {
 }
 function loadHome() {
   RUN
-    .withSuccessHandler(function (items) {
-      var cnt = document.getElementById('waitCount');
-      var body = document.getElementById('waitBody');
-      cnt.textContent = items.length + '件';
-      cnt.classList.toggle('zero', items.length === 0);
-      if (items.length === 0) {
-        body.textContent = 'いまあなた待ちのものはありません';
-      } else {
-        body.className = '';
-        // タップで詳しい画面へ（js/jump.js。画面を開くだけで送信はしない）。行き先が無い種類はただの文字
-        body.innerHTML = '<ul class="wait-list">' + items.map(function (a, i) {
-          return window.Jump && Jump.canGo(a)
-            ? '<li><button type="button" class="wait-go" data-i="' + i + '">' + esc(a.label) + '<span class="chev">›</span></button></li>'
-            : '<li>' + esc(a.label) + '</li>';
-        }).join('') + '</ul>';
-        body.querySelectorAll('.wait-go').forEach(function (b) {
-          b.onclick = function () { Jump.go(items[+b.dataset.i]); };
-        });
-      }
+    .withSuccessHandler(function (d) { renderHome(d.user_actions || []); })
+    .withFailureHandler(function () {
+      RUN.withSuccessHandler(renderHome).withFailureHandler(homeFailed).getUserActions();
     })
-    .withFailureHandler(function (err) {
-      var body = document.getElementById('waitBody');
-      body.className = 'error';
-      body.textContent = '読み込みに失敗しました: ' + err.message;
-      document.getElementById('waitCount').textContent = '!';
-    })
-    .getUserActions();
+    .getBundle();
+}
+function homeFailed(err) {
+  var body = document.getElementById('waitBody');
+  body.className = 'error';
+  body.textContent = '読み込みに失敗しました: ' + err.message;
+  document.getElementById('waitCount').textContent = '!';
+}
+function renderHome(items) {
+  var cnt = document.getElementById('waitCount');
+  var body = document.getElementById('waitBody');
+  cnt.textContent = items.length + '件';
+  cnt.classList.toggle('zero', items.length === 0);
+  if (items.length === 0) {
+    body.className = 'muted';
+    body.textContent = 'いまあなた待ちのものはありません';
+  } else {
+    body.className = '';
+    // タップで詳しい画面へ（js/jump.js。画面を開くだけで送信はしない）。行き先が無い種類はただの文字
+    body.innerHTML = '<ul class="wait-list">' + items.map(function (a, i) {
+      return window.Jump && Jump.canGo(a)
+        ? '<li><button type="button" class="wait-go" data-i="' + i + '">' + esc(a.label) + '<span class="chev">›</span></button></li>'
+        : '<li>' + esc(a.label) + '</li>';
+    }).join('') + '</ul>';
+    body.querySelectorAll('.wait-go').forEach(function (b) {
+      b.onclick = function () { Jump.go(items[+b.dataset.i]); };
+    });
+  }
 }
 
 // ---- 勉強：予想問題 ----
@@ -468,7 +473,7 @@ document.getElementById('grSend').onclick = function () {
         document.getElementById('grLabel').value = '';
         gr.nonce = '';
         grRefresh();
-        loadGradRecords();
+        grApplyList(r.list);
       })
       .withFailureHandler(function (err) {
         // 届いたかどうか分からないので nonce は残す（同じ内容でもう一度押しても二重にならない）
@@ -481,23 +486,31 @@ document.getElementById('grSend').onclick = function () {
 };
 // 最近の記録：各行の「編集」で日付・科目・内容を直す／削除する。どの1件かは並び位置＋元の中身で API が照合する
 var grRows = [], grEdit = { i: -1, subject: '', nonce: '', busy: false };
+var GR_LIMIT = 15;
+// 書き込みの応答に「書いたあとの一覧」（r.list）があればそれで描き直し、無ければ読み直す
+function grApplyList(list) {
+  if (list && list.ok) { DataCache.put('grad_records', { limit: GR_LIMIT }, list); renderGradRecords(list); }
+  else loadGradRecords();
+}
 function loadGradRecords(force) {
   var el = document.getElementById('grList');
   RUN.withForce(force === true)
-    .withSuccessHandler(function (r) {
-      if (!r || !r.ok) { el.className = 'error'; el.textContent = (r && r.error) || '読み込めませんでした'; return; }
-      el.className = '';
-      grRows = r.records;
-      grEdit.i = -1;
-      el.innerHTML = r.records.map(function (x, k) {
-        return '<div class="grrow" data-k="' + k + '"><span class="grd">' + esc(x.date.slice(5).replace('-', '/')) + '</span><span class="badge">' +
-          esc(GR_SUBJ[x.subject] || x.subject) + '</span><span class="grlb">' + esc(x.label) + '</span>' +
-          '<button type="button" class="gred" data-k="' + k + '" aria-label="この記録を編集">編集</button></div>';
-      }).join('') || '<span class="muted">まだありません</span>';
-      if (r.total > r.records.length) el.innerHTML += '<div class="muted" style="font-size:12px;margin-top:4px">ほか ' + (r.total - r.records.length) + '件（編集できるのは表示中の記録）</div>';
-    })
+    .withSuccessHandler(renderGradRecords)
     .withFailureHandler(function (err) { el.className = 'error'; el.textContent = '読み込みに失敗しました: ' + err.message; })
-    .getGradRecords({ limit: 15 });
+    .getGradRecords({ limit: GR_LIMIT });
+}
+function renderGradRecords(r) {
+  var el = document.getElementById('grList');
+  if (!r || !r.ok) { el.className = 'error'; el.textContent = (r && r.error) || '読み込めませんでした'; return; }
+  el.className = '';
+  grRows = r.records;
+  grEdit.i = -1;
+  el.innerHTML = r.records.map(function (x, k) {
+    return '<div class="grrow" data-k="' + k + '"><span class="grd">' + esc(x.date.slice(5).replace('-', '/')) + '</span><span class="badge">' +
+      esc(GR_SUBJ[x.subject] || x.subject) + '</span><span class="grlb">' + esc(x.label) + '</span>' +
+      '<button type="button" class="gred" data-k="' + k + '" aria-label="この記録を編集">編集</button></div>';
+  }).join('') || '<span class="muted">まだありません</span>';
+  if (r.total > r.records.length) el.innerHTML += '<div class="muted" style="font-size:12px;margin-top:4px">ほか ' + (r.total - r.records.length) + '件（編集できるのは表示中の記録）</div>';
 }
 document.getElementById('grList').addEventListener('click', function (e) {
   var b = e.target.closest('button');
@@ -574,7 +587,7 @@ function grEditSend(fn, req, doneText) {
         return;
       }
       setMsg(document.getElementById('grResult'), 'ok', doneText);
-      loadGradRecords();
+      grApplyList(r.list);
     })
     .withFailureHandler(function (err) {
       // 届いたかどうか分からないので nonce は残す（もう一度押しても二重にならない）
@@ -1254,6 +1267,15 @@ function guardMsg(cls, text) {
   var el = document.getElementById('guardMsg');
   el.className = cls + (text ? '' : ' hidden'); el.textContent = text || '';
 }
+// 書き込みの応答に入っていた一覧で描き直す（読み直しの往復をしない）
+function guardApply(data) {
+  DataCache.put('guard', {}, data);
+  guard.data = data;
+  var sum = document.getElementById('guardSummary');
+  sum.className = 'muted';
+  sum.innerHTML = esc(data.checkedAt) + ' 時点・<a href="' + esc(data.sheetUrl) + '" target="_blank" rel="noopener" style="color:#0071e3;text-decoration:none">シートを開く</a>';
+  renderGuard();
+}
 function loadGuard(force) {
   var sum = document.getElementById('guardSummary');
   sum.className = 'muted'; sum.textContent = '読み込み中…';
@@ -1288,7 +1310,8 @@ function guardCall(fn, arg, okText, keepForm) {
   RUN
     .withSuccessHandler(function (r) {
       if (!r || !r.ok) return fail((r && r.error) || '書き込みに失敗しました');
-      guard.edit = null; guardMsg('ok', okText); loadGuard();
+      guard.edit = null; guardMsg('ok', okText);
+      if (r.guard) guardApply(r.guard); else loadGuard();
     })
     .withFailureHandler(function (err) { fail('書き込みに失敗しました: ' + err.message); })[fn](arg);
 }
@@ -1318,6 +1341,7 @@ function guardToggle(cb, key, apply, fn, argOf, okText, reloadAfter) {
         st.busy = false;
         if (!r || !r.ok) return fail((r && r.error) || '書き込みに失敗しました');
         st.confirmed = v;
+        if (r.guard) { guard.latest = r.guard; DataCache.put('guard', {}, r.guard); }
         guardMsg('ok', okText(v));
         pump();
       })
@@ -1333,7 +1357,10 @@ function guardToggle(cb, key, apply, fn, argOf, okText, reloadAfter) {
     delete gToggle[key];
     if (reloadAfter) guard.reloadWanted = true;
     // 保存中のスイッチが無くなってから、必要なら一覧を読み直す
-    if (guard.reloadWanted && !Object.keys(gToggle).length) { guard.reloadWanted = false; loadGuard(); }
+    if (guard.reloadWanted && !Object.keys(gToggle).length) {
+      guard.reloadWanted = false;
+      if (guard.latest) { var d = guard.latest; guard.latest = null; guardApply(d); } else loadGuard();
+    }
   }
 }
 

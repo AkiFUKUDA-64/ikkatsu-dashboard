@@ -1,10 +1,10 @@
 // Service Worker：この画面の静的ファイルだけキャッシュする。API（script.google.com など）やGoogleログインは触らない。
-// v25：キャッシュを先に出して裏で更新する。
+// v25〜：キャッシュを先に出して裏で更新する。
 // ・?v= 付きのファイルは版ごとに別URLなので、キャッシュをそのまま使う（取り直さない）
 // ・画面そのもの・manifest・アイコンはキャッシュをすぐ返し、裏でネットから取り直して入れ替える（次に開いたときに新しい版）
 // ・version.json は「更新」の判定用なので毎回ネットから（触らない）
-var CACHE = 'ikkatsu-v25';
-var ASSETS = ['./', 'index.html', 'config.js?v=25', 'js/api.js?v=25', 'js/auth.js?v=25', 'js/app.js?v=25', 'js/camera.js?v=25', 'js/scores.js?v=25', 'js/jump.js?v=25', 'js/update.js?v=25', 'js/mdview.js?v=25', 'js/dash.js?v=25', 'css/app.css?v=25',
+var CACHE = 'ikkatsu-v26';
+var ASSETS = ['./', 'index.html', 'config.js?v=26', 'js/api.js?v=26', 'js/auth.js?v=26', 'js/app.js?v=26', 'js/camera.js?v=26', 'js/scores.js?v=26', 'js/jump.js?v=26', 'js/update.js?v=26', 'js/mdview.js?v=26', 'js/dash.js?v=26', 'css/app.css?v=26',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

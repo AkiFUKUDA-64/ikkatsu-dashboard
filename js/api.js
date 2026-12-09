@@ -167,6 +167,8 @@
         if (hit) setStale(1);
         api(action, params, { force: force }).then(function (d) {
           DataCache.put(action, params, d);
+          // 全画面まとめ読み：中身を画面ごとの前回の結果としても覚える（このあと画面を開いたら取り直さずに出せる）
+          if (action === 'bundle' && d && typeof d === 'object') Object.keys(d).forEach(function (k) { DataCache.put(k, {}, d[k]); });
           if (hit) setStale(-1);
           if (hit && sameData(hit.d, d)) return;   // 変わっていなければ描き直さない
           ok(d, { cached: false });
