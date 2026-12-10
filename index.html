@@ -12,20 +12,20 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=31">
+  <link rel="stylesheet" href="css/app.css?v=32">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=31"></script>
-  <script src="js/api.js?v=31"></script>
-  <script src="js/auth.js?v=31"></script>
-  <script src="js/app.js?v=31"></script>
-  <script src="js/camera.js?v=31"></script>
-  <script src="js/scores.js?v=31"></script>
-  <script src="js/jump.js?v=31"></script>
-  <script src="js/update.js?v=31"></script>
-  <script src="js/mdview.js?v=31"></script>
-  <script src="js/aitips.js?v=31"></script>
-  <script src="js/notes.js?v=31" defer></script>
-  <script src="js/dash.js?v=31" defer></script>
+  <script src="config.js?v=32"></script>
+  <script src="js/api.js?v=32"></script>
+  <script src="js/auth.js?v=32"></script>
+  <script src="js/app.js?v=32"></script>
+  <script src="js/camera.js?v=32"></script>
+  <script src="js/scores.js?v=32"></script>
+  <script src="js/jump.js?v=32"></script>
+  <script src="js/update.js?v=32"></script>
+  <script src="js/mdview.js?v=32"></script>
+  <script src="js/aitips.js?v=32"></script>
+  <script src="js/notes.js?v=32" defer></script>
+  <script src="js/dash.js?v=32" defer></script>
 </head>
 <body>
 <header>
@@ -256,16 +256,16 @@
     <div id="aitJudgeTab">
       <div id="aitStack" class="ait-stack"></div>
       <div class="ait-btns">
-        <button type="button" id="aitNo" class="ait-btn no" title="不採用（←）">✕<small>不採用</small></button>
+        <button type="button" id="aitYes" class="ait-btn yes" title="採用（←）">○<small>採用</small></button>
         <button type="button" id="aitHold" class="ait-btn hold" title="保留（↑）">↑<small>保留</small></button>
-        <button type="button" id="aitYes" class="ait-btn yes" title="採用（→）">○<small>採用</small></button>
+        <button type="button" id="aitNo" class="ait-btn no" title="不採用（→）">✕<small>不採用</small></button>
       </div>
       <div id="aitNoHoldNote" class="muted center small-note hidden">3回目のカードです。採用か不採用で決めてください</div>
       <div class="ait-under">
         <button type="button" id="aitUndo" class="btn secondary small" disabled>↶ 戻す</button>
         <span id="aitLeft" class="ait-left"></span>
       </div>
-      <div class="muted center small-note ait-keys">PC：← 不採用　→ 採用　↑ 保留　Z 戻す</div>
+      <div class="muted center small-note ait-keys">PC：← 採用　→ 不採用　↑ 保留　Z 戻す</div>
       <details id="aitAdd" class="card ait-add">
         <summary>ポストを手動で追加</summary>
         <input type="url" id="aitAddUrl" placeholder="https://x.com/…/status/…" autocomplete="off">

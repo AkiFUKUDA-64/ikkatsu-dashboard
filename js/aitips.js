@@ -1,5 +1,5 @@
 // AI活用カード：☰「AI活用」の 判定 / 保留 / 採用 / 不採用。
-// ・判定：未判定カードを自分向け度の高い順に1枚ずつ。左=不採用、右=採用、上=保留（3回目に出たカードは上なし）
+// ・判定：未判定カードを自分向け度の高い順に1枚ずつ。左=採用、右=不採用、上=保留（3回目に出たカードは上なし）
 //   タップで裏返す（メリット・デメリット・元リンク）。戻すボタンで何枚でも戻せる。下に残り枚数
 //   PC：判定タブを開いている間だけ ← → ↑ で判定、Z で戻す（入力欄に入力中は効かない）
 // ・判定はすぐ次のカードへ進め、送信は裏で1件ずつ順に送る（失敗したらそのカードを先頭に戻して知らせる）
@@ -161,7 +161,7 @@
     var sx = 0, sy = 0, dx = 0, dy = 0, down = false, moved = false;
     var stamp = $('aitStamp');
     function dir() {
-      if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'adopt' : 'reject';
+      if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy)) return dx < 0 ? 'adopt' : 'reject';
       if (dy < -90 && Math.abs(dy) > Math.abs(dx) && !c.noHold) return 'hold';
       return '';
     }
@@ -183,7 +183,7 @@
       down = false; el.classList.remove('drag');
       var d = dir();
       if (d) {
-        el.style.transform = 'translate(' + (d === 'adopt' ? 600 : d === 'reject' ? -600 : 0) + 'px,' + (d === 'hold' ? -600 : dy) + 'px)';
+        el.style.transform = 'translate(' + (d === 'adopt' ? -600 : d === 'reject' ? 600 : 0) + 'px,' + (d === 'hold' ? -600 : dy) + 'px)';
         el.style.opacity = '0';
         setTimeout(function () { decide(d); }, 160);
       } else {
@@ -203,8 +203,8 @@
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
     if (!$('confirmBox').classList.contains('hidden')) return;
     var k = ev.key;
-    if (k === 'ArrowLeft') { ev.preventDefault(); decide('reject'); }
-    else if (k === 'ArrowRight') { ev.preventDefault(); decide('adopt'); }
+    if (k === 'ArrowLeft') { ev.preventDefault(); decide('adopt'); }
+    else if (k === 'ArrowRight') { ev.preventDefault(); decide('reject'); }
     else if (k === 'ArrowUp') { ev.preventDefault(); decide('hold'); }
     else if (k === 'z' || k === 'Z') { ev.preventDefault(); undo(); }
   });
