@@ -24,7 +24,7 @@
     guard_recurring_set: ['guard'], guard_schedule_save: ['guard'], guard_schedule_delete: ['guard'],
     guard_memo_save: ['guard'], guard_memo_delete: ['guard'],
     guard_item_set: ['guard'], guard_item_save: ['guard'], guard_item_delete: ['guard'],
-    guard_ep_set: ['guard'], guard_ep_add: ['guard']
+    guard_ep_set: ['guard'], guard_ep_add: ['guard'], guard_aikw_set: ['guard'], guard_aikw_add: ['guard'], guard_aikw_edit: ['guard']
   };
   var CACHEABLE = { user_actions: 1, automations: 1, sweep: 1, meetings: 1, exam_subjects: 1, grad_records: 1, grades: 1, reports: 1, grad_dev: 1, guard: 1, bundle: 1 };
 
@@ -138,7 +138,7 @@
     guardScheduleSave: 'guard_schedule_save', guardScheduleDelete: 'guard_schedule_delete',
     guardMemoSave: 'guard_memo_save', guardMemoDelete: 'guard_memo_delete',
     guardItemSet: 'guard_item_set', guardItemSave: 'guard_item_save', guardItemDelete: 'guard_item_delete',
-    guardEpSet: 'guard_ep_set', guardEpAdd: 'guard_ep_add'
+    guardEpSet: 'guard_ep_set', guardEpAdd: 'guard_ep_add', guardAiKwSet: 'guard_aikw_set', guardAiKwAdd: 'guard_aikw_add', guardAiKwEdit: 'guard_aikw_edit'
   };
   function toParams(fn, arg) {
     if (fn === 'guardMemoDelete') return { subject: String(arg || '') };

@@ -1383,12 +1383,14 @@ function renderGuard() {
   var t = guard.tab, html;
   if (t === 'lms' || t === 'grad') html = guardRulesHtml(t);
   else if (t === 'ep') html = guardEpHtml();
+  else if (t === 'aikw') html = guardAiKwHtml();
   else if (t === 'schedule') html = guardSchedHtml();
   else if (t === 'items') html = guardItemsHtml();
   else html = guardMemoHtml();
   document.getElementById('guardBody').innerHTML = html;
   if (t === 'lms' || t === 'grad') guardBindRules(t);
   else if (t === 'ep') guardBindEp();
+  else if (t === 'aikw') guardBindAiKw();
   else if (t === 'schedule') guardBindSched();
   else if (t === 'items') guardBindItems();
   else guardBindMemo();
@@ -1548,6 +1550,76 @@ function guardBindEp() {
     if (!req.keyword) { guardMsg('error', 'キーワードを入れてください'); return; }
     if (d.rules.some(function (r) { return r.keyword === req.keyword && r.subject === req.subject; })) { guardMsg('error', '同じルールがすでにあります（スイッチで切り替えてください）'); return; }
     guardCall('guardEpAdd', req, label(req) + 'を追加しました', true);
+  };
+}
+
+// --- AI活用キーワード（有効｜AI｜検索語｜除外語｜メモ）。AI と検索語は追加のときだけ。既存行は除外語とメモだけ直せる ---
+function guardAiKwHtml() {
+  var d = guard.data.aikw || { rules: [], missing: true };
+  if (d.missing) return '<section class="card"><h2>AI活用キーワード</h2><p class="error" style="font-size:14px">シートに「AI活用キーワード」タブがありません</p></section>';
+  var ais = d.ais || ['Claude', 'Gemini', 'Muse'];
+  var on = d.rules.filter(function (r) { return r.enabled; }).length;
+  var ed = guard.edit && guard.edit.kind === 'aikw' ? guard.edit.i : -1;
+  var h = '<section class="card"><h2>AI活用キーワード <span class="count' + (on ? '' : ' zero') + '">有効 ' + on + '件</span></h2>' +
+    '<div class="muted" style="font-size:13px;margin-bottom:4px">AI活用カードの収集がこの語で検索します（除外語が入る投稿は拾わない）</div>';
+  h += d.rules.length ? d.rules.map(function (r, i) {
+    var sw = '<label class="sw"><input type="checkbox" data-ak="' + i + '"' + (r.enabled ? ' checked' : '') + ' aria-label="有効"><span></span></label>';
+    var head = '<div class="cn">' + esc(r.query) + '</div>';
+    if (i === ed) {
+      return '<div class="grule editing" style="align-items:flex-start">' + sw + '<div class="body">' + head +
+        '<div class="cs">AI: ' + esc(r.ai || '—') + '（AI と検索語は直せません）</div>' +
+        '<label class="field" for="geAkEx">除外語（空白区切り）</label><input type="text" id="geAkEx" value="' + esc(r.exclude) + '">' +
+        '<label class="field" for="geAkMemo">メモ</label><input type="text" id="geAkMemo" value="' + esc(r.memo) + '">' +
+        '<div class="row2"><div><button type="button" class="btn" id="geAkSave">保存</button></div>' +
+        '<div><button type="button" class="btn secondary" id="geAkCancel">キャンセル</button></div></div></div></div>';
+    }
+    var sub = ['AI: ' + (r.ai || '—')];
+    if (r.exclude) sub.push('除外: ' + r.exclude);
+    if (r.memo) sub.push(r.memo);
+    return '<div class="grule' + (r.enabled ? '' : ' off') + '">' + sw + '<div class="body">' + head +
+      '<div class="cs">' + sub.map(esc).join('<br>') + '</div>' +
+      '<div class="gbtns"><button type="button" class="mini" data-aked="' + i + '">編集</button></div></div></div>';
+  }).join('') : '<p class="muted" style="font-size:14px">検索語はまだありません</p>';
+  h += '</section><section class="card"><h2>検索語を追加</h2>' +
+    '<label class="field" for="geAkAi">AI<span class="req">必須</span></label><select id="geAkAi">' +
+    ais.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('') + '</select>' +
+    '<label class="field" for="geAkQuery">検索語<span class="req">必須</span></label><input type="text" id="geAkQuery" placeholder="例：Claude 活用">' +
+    '<label class="field" for="geAkNewEx">除外語（任意・空白区切り）</label><input type="text" id="geAkNewEx">' +
+    '<label class="field" for="geAkNewMemo">メモ（任意）</label><input type="text" id="geAkNewMemo">' +
+    '<button type="button" class="btn" id="geAkAdd">追加する（有効で）</button></section>';
+  return h;
+}
+function guardBindAiKw() {
+  var d = guard.data.aikw, body = document.getElementById('guardBody');
+  if (!d || d.missing) return;
+  var label = function (r) { return '「' + r.ai + '／' + r.query + '」'; };
+  var v = function (id) { return document.getElementById(id).value.trim(); };
+  body.querySelectorAll('input[data-ak]').forEach(function (cb) {
+    cb.onchange = function () {
+      var r = d.rules[+cb.dataset.ak];
+      guardToggle(cb, 'aikw|' + r.ai + '|' + r.query, function (x) { r.enabled = x; },
+        'guardAiKwSet', function (x) { return { ai: r.ai, query: r.query, enabled: x }; },
+        function (x) { return label(r) + 'を' + (x ? '有効' : '無効') + 'にしました'; });
+    };
+  });
+  body.querySelectorAll('button[data-aked]').forEach(function (b) {
+    b.onclick = function () { guard.edit = { kind: 'aikw', i: +b.dataset.aked }; guardMsg('', ''); renderGuard(); };
+  });
+  if (document.getElementById('geAkSave')) {
+    var orig = d.rules[guard.edit.i];
+    document.getElementById('geAkCancel').onclick = function () { guard.edit = null; guardMsg('', ''); renderGuard(); };
+    document.getElementById('geAkSave').onclick = function () {
+      guardCall('guardAiKwEdit', { ai: orig.ai, query: orig.query, exclude: v('geAkEx'), memo: v('geAkMemo') },
+        label(orig) + 'の除外語とメモを保存しました', true);
+    };
+  }
+  document.getElementById('geAkAdd').onclick = function () {
+    var req = { ai: v('geAkAi'), query: v('geAkQuery'), exclude: v('geAkNewEx'), memo: v('geAkNewMemo') };
+    if (!req.query) { guardMsg('error', '検索語を入れてください'); return; }
+    if (d.rules.some(function (r) { return r.ai === req.ai && r.query === req.query; })) { guardMsg('error', '同じ AI と検索語がすでにあります（スイッチで切り替えてください）'); return; }
+    askConfirm(label(req) + '\nこの語で次の収集から検索されます。', '追加する', function () {
+      guardCall('guardAiKwAdd', req, label(req) + 'を追加しました', true);
+    });
   };
 }
 

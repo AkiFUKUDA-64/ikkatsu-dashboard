@@ -58,6 +58,10 @@ select, input[type=date] { width: 100%; padding: 12px; font-size: 16px; border: 
                font-size: 15px; color: #1d1d1f; cursor: pointer; }
 .tabs button.on { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
 .tabs.small button { font-size: 14px; padding: 8px 4px; }
+/* ルールのタブ列は折り返さず横スクロール（7つ以上でもスマホで1行） */
+#guardTabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+#guardTabs::-webkit-scrollbar { display: none; }
+#guardTabs button { flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; }
 .gpa-big { font-size: 52px; font-weight: 700; line-height: 1.1; }
 .gpa-big small { font-size: 18px; font-weight: 400; color: #6e6e73; }
 .bar { display: flex; height: 10px; background: #e8e8ed; border-radius: 999px; overflow: hidden; margin-top: 8px; }
