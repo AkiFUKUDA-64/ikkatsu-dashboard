@@ -12,18 +12,19 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=26">
+  <link rel="stylesheet" href="css/app.css?v=27">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=26"></script>
-  <script src="js/api.js?v=26"></script>
-  <script src="js/auth.js?v=26"></script>
-  <script src="js/app.js?v=26"></script>
-  <script src="js/camera.js?v=26"></script>
-  <script src="js/scores.js?v=26"></script>
-  <script src="js/jump.js?v=26"></script>
-  <script src="js/update.js?v=26"></script>
-  <script src="js/mdview.js?v=26"></script>
-  <script src="js/dash.js?v=26" defer></script>
+  <script src="config.js?v=27"></script>
+  <script src="js/api.js?v=27"></script>
+  <script src="js/auth.js?v=27"></script>
+  <script src="js/app.js?v=27"></script>
+  <script src="js/camera.js?v=27"></script>
+  <script src="js/scores.js?v=27"></script>
+  <script src="js/jump.js?v=27"></script>
+  <script src="js/update.js?v=27"></script>
+  <script src="js/mdview.js?v=27"></script>
+  <script src="js/aitips.js?v=27"></script>
+  <script src="js/dash.js?v=27" defer></script>
 </head>
 <body>
 <header>
@@ -45,6 +46,11 @@
     <button class="msub" data-page="院試" data-tab="checkin">チェックイン</button>
     <button class="msub" data-page="院試" data-tab="rules">ルール</button>
     <button class="msub" data-page="院試" data-tab="scores">スコア</button>
+    <div class="mgroup">AI活用</div>
+    <button class="msub" data-page="AI活用" data-tab="judge">判定</button>
+    <button class="msub" data-page="AI活用" data-tab="hold">保留</button>
+    <button class="msub" data-page="AI活用" data-tab="adopt">採用</button>
+    <button class="msub" data-page="AI活用" data-tab="reject">不採用</button>
     <button data-page="開発">開発</button>
     <button id="menuLogout" class="mlogout">ログアウト</button>
     <div class="mver"><span id="menuVer"></span><button type="button" id="menuUpdate" class="mupd">更新</button></div>
@@ -161,6 +167,7 @@
     <div id="meetList"></div>
     <section class="card">
       <h2>議題を出す（発議）</h2>
+      <div id="mpFromAi" class="ait-from hidden" role="status"></div>
       <label class="field" for="mpTitle">議題タイトル<span class="req">必須</span></label>
       <input type="text" id="mpTitle" maxlength="80">
       <label class="field" for="mpBackground">背景・前提</label>
@@ -203,6 +210,49 @@
     <section class="card" id="gradFoot">
       <div id="gradSummary" class="muted" style="font-size:14px"></div>
       <button id="gradReload" class="btn secondary">更新</button>
+    </section>
+  </div>
+
+  <!-- AI活用カード（js/aitips.js） -->
+  <div id="aiPage" class="hidden">
+    <div class="tabs" id="aiTabs">
+      <button data-tab="judge" class="on">判定</button>
+      <button data-tab="hold">保留</button>
+      <button data-tab="adopt">採用</button>
+      <button data-tab="reject">不採用</button>
+    </div>
+    <div id="aitMsg" class="ait-msg hidden" role="status"></div>
+    <div id="aitJudgeTab">
+      <div id="aitStack" class="ait-stack"></div>
+      <div class="ait-btns">
+        <button type="button" id="aitNo" class="ait-btn no" title="不採用（←）">✕<small>不採用</small></button>
+        <button type="button" id="aitHold" class="ait-btn hold" title="保留（↑）">↑<small>保留</small></button>
+        <button type="button" id="aitYes" class="ait-btn yes" title="採用（→）">○<small>採用</small></button>
+      </div>
+      <div id="aitNoHoldNote" class="muted center small-note hidden">3回目のカードです。採用か不採用で決めてください</div>
+      <div class="ait-under">
+        <button type="button" id="aitUndo" class="btn secondary small" disabled>↶ 戻す</button>
+        <span id="aitLeft" class="ait-left"></span>
+      </div>
+      <div class="muted center small-note ait-keys">PC：← 不採用　→ 採用　↑ 保留　Z 戻す</div>
+      <details id="aitAdd" class="card ait-add">
+        <summary>ポストを手動で追加</summary>
+        <input type="url" id="aitAddUrl" placeholder="https://x.com/…/status/…" autocomplete="off">
+        <button type="button" id="aitAddBtn" class="btn small">追加</button>
+        <div id="aitAddMsg" class="muted" style="font-size:14px;margin-top:6px"></div>
+      </details>
+    </div>
+    <div id="aitListTab" class="hidden">
+      <section class="card">
+        <h2 id="aitListTitle"></h2>
+        <div class="tabs small" id="aitTagFilter"></div>
+        <input type="search" id="aitSearch" class="ait-search" placeholder="文字で検索" autocomplete="off">
+      </section>
+      <div id="aitList"></div>
+    </div>
+    <section class="card">
+      <div id="aitSummary" class="muted" style="font-size:14px;white-space:pre-line"></div>
+      <button id="aitReload" class="btn secondary">更新</button>
     </section>
   </div>
 

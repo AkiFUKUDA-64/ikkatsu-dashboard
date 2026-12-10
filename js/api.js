@@ -14,6 +14,7 @@
     sweep_approve: ['sweep', 'user_actions', 'bundle'],
     meeting_decide: ['meetings', 'user_actions', 'bundle'],
     meeting_propose: ['meetings', 'user_actions', 'bundle'],
+    ai_tips_propose: ['meetings', 'user_actions', 'bundle'],
     report_start: ['reports', 'user_actions', 'bundle'],
     report_approve: ['reports', 'user_actions', 'bundle'],
     report_image_save: ['reports', 'bundle'],

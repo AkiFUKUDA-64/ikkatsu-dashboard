@@ -22,6 +22,7 @@
     var d = new Date(s.exp);
     $('sessInfo').textContent = 'ログイン中（' + (d.getMonth() + 1) + '/' + d.getDate() + ' まで有効）・画面 ' + APP_VERSION;
     loadHome();
+    if (window.AiTips) AiTips.afterStart();   // iPhone の共有から来たポストのリンク（?aiadd=）
   }
 
   // 短いお知らせ（下の帯。4秒で消える）

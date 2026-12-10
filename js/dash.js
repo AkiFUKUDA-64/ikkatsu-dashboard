@@ -47,7 +47,9 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     var page = b.dataset.page;
     curGroup = b.classList.contains('msub') ? page : null;
     document.getElementById('subTitle').textContent = page;
-    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '院試', '開発'].indexOf(page) >= 0);
+    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
+    document.getElementById('aiPage').classList.toggle('hidden', page !== 'AI活用');
+    if (page === 'AI活用' && window.AiTips) AiTips.open(b.dataset.tab);
     document.getElementById('gradPage').classList.toggle('hidden', page !== '院試');
     document.getElementById('devPage').classList.toggle('hidden', page !== '開発');
     document.getElementById('studyPage').classList.toggle('hidden', page !== '勉強');
@@ -1089,9 +1091,22 @@ document.getElementById('mpSend').onclick = function () {
   if (!req.ask) { setMsg(out, 'error', '「決めてほしいこと」を入れてください'); return; }
   var msg = '議題: ' + req.title + '\n決めてほしいこと: ' + req.ask +
     (req.deadline ? '\n判断期限: ' + req.deadline : '') + '\n\nこの内容で発議します（本物の議題になります）。よいですか？';
+  // AI活用カードから下書きを開いたときは ai_tips_propose で送る（1日5件を確かめてから同じ発議をする）
+  var fromAi = window.AiTips && AiTips.pendingId();
+  if (fromAi) msg = msg.replace('\n\nこの内容で', '\n（AI活用カードから。今日の件数に数えます）\n\nこの内容で');
   askConfirm(msg, '発議する', function () {
     btn.disabled = true;
     setMsg(out, 'muted', '送信中…');
+    if (fromAi) {
+      AiTips.proposeSend(req).then(function (r) {
+        btn.disabled = false;
+        if (r.ok) {
+          MP_FIELDS.forEach(function (id) { document.getElementById(id).value = ''; });
+          setMsg(out, 'ok', '発議しました' + (r.num ? '（議題#' + r.num + '）' : '') + '。AI活用から今日はあと' + r.left + '件');
+        } else setMsg(out, 'error', r.error);
+      }, function (err) { btn.disabled = false; setMsg(out, 'error', '送信に失敗しました: ' + err.message); });
+      return;
+    }
     RUN
       .withSuccessHandler(function (r) {
         btn.disabled = false;
