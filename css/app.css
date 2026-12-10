@@ -409,3 +409,8 @@ html.stale header::after {
 #gradTabs, #studyTabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
 #gradTabs::-webkit-scrollbar, #studyTabs::-webkit-scrollbar { display: none; }
 #gradTabs button, #studyTabs button { flex: 1 0 auto; white-space: nowrap; }
+
+/* 懸賞：承認の結果 */
+.cand .swap { margin-top: 6px; font-size: 13px; }
+.cand .swap .cs { display: inline; }
+.cand .swRetry { margin-top: 6px; }
