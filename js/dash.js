@@ -238,9 +238,12 @@ document.querySelectorAll('#studyTabs button').forEach(function (b) {
   b.onclick = function () {
     var tab = b.dataset.tab;
     document.querySelectorAll('#studyTabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    if (b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     document.getElementById('epTab').classList.toggle('hidden', tab !== 'ep');
     document.getElementById('gradeTab').classList.toggle('hidden', tab !== 'grade');
     document.getElementById('reportTab').classList.toggle('hidden', tab !== 'report');
+    document.getElementById('noteTab').classList.toggle('hidden', tab !== 'note');
+    if (tab === 'note' && window.Notes) Notes.open('study');
     if (tab === 'ep') loadExamSubjects();
     if (tab === 'grade' && !gState.data) loadGrades();
     if (tab === 'report') loadReports();
@@ -418,13 +421,16 @@ function loadGradDev(force) {
 document.getElementById('gradReload').onclick = function () { loadGradDev(true); loadGradRecords(true); };
 
 // ---- 院試：タブ切替（間違いの記録 / チェックイン / ルール / スコア） ----
-var GRAD_PANES = { rec: 'gradRecTab', checkin: 'gradCheckinTab', rules: 'gradRulesTab', scores: 'gradScoresTab' };
+var GRAD_PANES = { rec: 'gradRecTab', checkin: 'gradCheckinTab', rules: 'gradRulesTab', scores: 'gradScoresTab', note: 'gradNoteTab' };
 document.querySelectorAll('#gradTabs button').forEach(function (b) {
   b.onclick = function () {
     var tab = b.dataset.tab;
     document.querySelectorAll('#gradTabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    if (b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     Object.keys(GRAD_PANES).forEach(function (k) { document.getElementById(GRAD_PANES[k]).classList.toggle('hidden', k !== tab); });
     if (tab === 'rec') grOpen();
+    if (tab === 'note' && window.Notes) Notes.open('grad');
+    document.getElementById('gradFoot').classList.toggle('hidden', tab === 'note');
   };
 });
 

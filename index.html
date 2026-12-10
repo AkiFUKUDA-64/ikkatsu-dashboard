@@ -12,19 +12,20 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=29">
+  <link rel="stylesheet" href="css/app.css?v=30">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=29"></script>
-  <script src="js/api.js?v=29"></script>
-  <script src="js/auth.js?v=29"></script>
-  <script src="js/app.js?v=29"></script>
-  <script src="js/camera.js?v=29"></script>
-  <script src="js/scores.js?v=29"></script>
-  <script src="js/jump.js?v=29"></script>
-  <script src="js/update.js?v=29"></script>
-  <script src="js/mdview.js?v=29"></script>
-  <script src="js/aitips.js?v=29"></script>
-  <script src="js/dash.js?v=29" defer></script>
+  <script src="config.js?v=30"></script>
+  <script src="js/api.js?v=30"></script>
+  <script src="js/auth.js?v=30"></script>
+  <script src="js/app.js?v=30"></script>
+  <script src="js/camera.js?v=30"></script>
+  <script src="js/scores.js?v=30"></script>
+  <script src="js/jump.js?v=30"></script>
+  <script src="js/update.js?v=30"></script>
+  <script src="js/mdview.js?v=30"></script>
+  <script src="js/aitips.js?v=30"></script>
+  <script src="js/notes.js?v=30" defer></script>
+  <script src="js/dash.js?v=30" defer></script>
 </head>
 <body>
 <header>
@@ -41,11 +42,13 @@
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
     <button class="msub" data-page="勉強" data-tab="grade">成績</button>
+    <button class="msub" data-page="勉強" data-tab="note">ノート</button>
     <div class="mgroup">院試</div>
     <button class="msub" data-page="院試" data-tab="rec">間違いの記録</button>
     <button class="msub" data-page="院試" data-tab="checkin">チェックイン</button>
     <button class="msub" data-page="院試" data-tab="rules">ルール</button>
     <button class="msub" data-page="院試" data-tab="scores">スコア</button>
+    <button class="msub" data-page="院試" data-tab="note">ノート</button>
     <div class="mgroup">AI活用</div>
     <button class="msub" data-page="AI活用" data-tab="judge">判定</button>
     <button class="msub" data-page="AI活用" data-tab="hold">保留</button>
@@ -95,6 +98,7 @@
       <button data-tab="report">レポート作成</button>
       <button data-tab="ep" class="on">予想問題作成</button>
       <button data-tab="grade">成績</button>
+      <button data-tab="note">ノート</button>
     </div>
     <div id="reportTab" class="hidden">
       <section class="card">
@@ -106,6 +110,19 @@
       <section class="card">
         <h2>作成開始できる課題 <span id="rsCount" class="count zero">…</span></h2>
         <div id="rsList" class="muted">読み込み中…</div>
+      </section>
+    </div>
+    <div id="noteTab" class="hidden">
+      <section class="card">
+        <h2>テスト対策ノート</h2>
+        <button type="button" id="ntStudyNew" class="btn">テスト対策ノートを作る</button>
+        <div id="ntSForm" class="hidden" style="margin-top:8px"></div>
+        <div id="ntStudyMsg" class="hidden" style="font-size:14px;margin-top:10px"></div>
+      </section>
+      <div id="ntStudyBody"><section class="card muted">読み込み中…</section></div>
+      <section class="card">
+        <div id="ntStudySum" class="muted" style="font-size:14px"></div>
+        <button type="button" id="ntStudyReload" class="btn secondary">更新</button>
       </section>
     </div>
     <div id="epTab">
@@ -189,6 +206,7 @@
       <button data-tab="checkin" class="on">チェックイン</button>
       <button data-tab="rules">ルール</button>
       <button data-tab="scores">スコア</button>
+      <button data-tab="note">ノート</button>
     </div>
     <div id="gradRecTab" class="hidden">
     <section class="card" id="grCard">
@@ -207,6 +225,19 @@
     <div id="gradCheckinTab"><div id="gradBody"><section class="card muted">読み込み中…</section></div></div>
     <div id="gradRulesTab" class="hidden"><div id="gradRulesBody"><section class="card muted">読み込み中…</section></div></div>
     <div id="gradScoresTab" class="hidden"><div id="gradScoresBody"><section class="card muted">読み込み中…</section></div></div>
+    <div id="gradNoteTab" class="hidden">
+      <section class="card">
+        <h2>院試ノート</h2>
+        <button type="button" id="ntGradNew" class="btn">院試ノートを作る</button>
+        <div id="ntGForm" class="hidden" style="margin-top:8px"></div>
+        <div id="ntGradMsg" class="hidden" style="font-size:14px;margin-top:10px"></div>
+      </section>
+      <div id="ntGradBody"><section class="card muted">読み込み中…</section></div>
+      <section class="card">
+        <div id="ntGradSum" class="muted" style="font-size:14px"></div>
+        <button type="button" id="ntGradReload" class="btn secondary">更新</button>
+      </section>
+    </div>
     <section class="card" id="gradFoot">
       <div id="gradSummary" class="muted" style="font-size:14px"></div>
       <button id="gradReload" class="btn secondary">更新</button>

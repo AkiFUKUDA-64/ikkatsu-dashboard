@@ -89,7 +89,7 @@ select, input[type=date] { width: 100%; padding: 12px; font-size: 16px; border: 
 .pred { display: flex; justify-content: space-between; padding: 6px 0; font-size: 15px; }
 .gfoot { font-size: 13px; color: #6e6e73; line-height: 1.7; }
 /* 会議・懸賞 */
-input[type=text], textarea { width: 100%; padding: 12px; font-size: 16px; border: 1px solid #d2d2d7;
+input[type=text], input[type=number], textarea { width: 100%; padding: 12px; font-size: 16px; border: 1px solid #d2d2d7;
                              border-radius: 10px; background: #fff; color: #1d1d1f; font-family: inherit; }
 textarea { min-height: 72px; resize: vertical; }
 .req { color: #d70015; font-size: 12px; margin-left: 4px; }
@@ -124,8 +124,8 @@ textarea { min-height: 72px; resize: vertical; }
 .rp-meta { font-size: 14px; color: #6e6e73; line-height: 1.7; }
 .rp-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
 .rp-links a { color: #0071e3; text-decoration: none; font-size: 15px; }
-.badge.wait { background: #ff9500; color: #fff; font-weight: 700; }
-.badge.done { background: #34c759; color: #fff; }
+.ntreq .badge.wait { background: #ff9500; color: #fff; font-weight: 700; }
+.ntreq .badge.done { background: #34c759; color: #fff; }
 a.btn { text-align: center; text-decoration: none; }
 .paste { margin-top: 8px; border: 2px dashed #c7c7cc; border-radius: 10px; padding: 12px; font-size: 14px;
          color: #6e6e73; text-align: center; min-height: 46px; outline: none; }
@@ -388,3 +388,24 @@ html.stale header::after {
 .ait-quota.zero { background: #fff1f0; color: #a1000f; }
 .ait-from { background: #eef5ff; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-bottom: 8px; line-height: 1.6; }
 .ait-from .linkbtn { background: none; border: none; color: #0071e3; padding: 0; font-size: 14px; cursor: pointer; text-decoration: underline; }
+
+/* ノート（js/notes.js） */
+.ntgroup { margin-top: 8px; }
+.ntgh { font-size: 14px; font-weight: 600; margin: 6px 0 2px; }
+.ntreq { padding: 8px 0; border-bottom: 1px solid #eee; }
+.ntreq:last-child { border-bottom: none; }
+.ntreq .cn { font-size: 15px; font-weight: 600; word-break: break-all; }
+.ntreq .cs { font-size: 13px; color: #6e6e73; margin-top: 2px; }
+.ntreq .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 10px; margin-left: 6px; vertical-align: 1px; }
+.ntreq .badge.wait { background: #fff4e0; color: #a05a00; }
+.ntreq .badge.making { background: #e8f1ff; color: #0058b9; }
+.ntreq .badge.done { background: #e6f6ea; color: #1d7a35; }
+.ntreq .badge.short { background: #ffe9e9; color: #c00; }
+.ntlink { font-size: 14px; color: #0071e3; text-decoration: none; margin-right: 10px; }
+.ntpage { display: block; padding: 10px 0; border-bottom: 1px solid #eee; color: inherit; text-decoration: none; }
+.ntpage:last-child { border-bottom: none; }
+.ntpage .cn { font-size: 15px; font-weight: 600; color: #0071e3; }
+.ntpage .cs { font-size: 13px; color: #6e6e73; }
+#gradTabs, #studyTabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+#gradTabs::-webkit-scrollbar, #studyTabs::-webkit-scrollbar { display: none; }
+#gradTabs button, #studyTabs button { flex: 1 0 auto; white-space: nowrap; }
