@@ -1382,11 +1382,13 @@ function guardToggle(cb, key, apply, fn, argOf, okText, reloadAfter) {
 function renderGuard() {
   var t = guard.tab, html;
   if (t === 'lms' || t === 'grad') html = guardRulesHtml(t);
+  else if (t === 'ep') html = guardEpHtml();
   else if (t === 'schedule') html = guardSchedHtml();
   else if (t === 'items') html = guardItemsHtml();
   else html = guardMemoHtml();
   document.getElementById('guardBody').innerHTML = html;
   if (t === 'lms' || t === 'grad') guardBindRules(t);
+  else if (t === 'ep') guardBindEp();
   else if (t === 'schedule') guardBindSched();
   else if (t === 'items') guardBindItems();
   else guardBindMemo();
@@ -1504,6 +1506,48 @@ function guardBindRules(t) {
     if (!req.pattern || !req.keyword) { guardMsg('error', '科目パターンとキーワードを入れてください'); return; }
     if (guardRuleOf(t, req.pattern, req.keyword)) { guardMsg('error', '同じルールがすでにあります（スイッチで切り替えてください）'); return; }
     guardCall('guardRuleAdd', req, '「' + req.pattern + '／' + req.keyword + '」を追加しました', true);
+  };
+}
+
+// --- 予想問題除外（有効｜キーワード｜科目（空なら全科目）｜メモ）。切り替えと追加だけ（消す・直すはシートで） ---
+function guardEpHtml() {
+  var d = guard.data.ep || { rules: [], missing: true };
+  if (d.missing) return '<section class="card"><h2>予想問題除外</h2><p class="error" style="font-size:14px">シートに「予想問題除外」タブがありません</p></section>';
+  var on = d.rules.filter(function (r) { return r.enabled; }).length;
+  var h = '<section class="card"><h2>予想問題除外 <span class="count' + (on ? '' : ' zero') + '">有効 ' + on + '件</span></h2>' +
+    '<div class="muted" style="font-size:13px;margin-bottom:4px">ファイル名にこの言葉が入る資料は予想問題に使わない（科目が空なら全科目）</div>';
+  h += d.rules.length ? d.rules.map(function (r, i) {
+    var sub = [r.subject ? '科目: ' + r.subject : '全科目'];
+    if (r.memo) sub.push(r.memo);
+    return '<div class="grule' + (r.enabled ? '' : ' off') + '">' +
+      '<label class="sw"><input type="checkbox" data-ep="' + i + '"' + (r.enabled ? ' checked' : '') + ' aria-label="有効"><span></span></label>' +
+      '<div class="body"><div class="cn">' + esc(r.keyword) + '</div><div class="cs">' + sub.map(esc).join('<br>') + '</div></div></div>';
+  }).join('') : '<p class="muted" style="font-size:14px">ルールはまだありません</p>';
+  h += '</section><section class="card"><h2>ルールを追加</h2>' +
+    '<label class="field" for="geEpKeyword">キーワード<span class="req">必須</span></label><input type="text" id="geEpKeyword" placeholder="例：ガイダンス">' +
+    '<label class="field" for="geEpSubject">科目（空なら全科目）</label><input type="text" id="geEpSubject">' +
+    '<label class="field" for="geEpMemo">メモ（任意）</label><input type="text" id="geEpMemo">' +
+    '<button type="button" class="btn" id="geEpAdd">追加する（有効で）</button></section>';
+  return h;
+}
+function guardBindEp() {
+  var d = guard.data.ep, body = document.getElementById('guardBody');
+  if (!d || d.missing) return;
+  var label = function (r) { return '「' + r.keyword + '／' + (r.subject || '全科目') + '」'; };
+  body.querySelectorAll('input[data-ep]').forEach(function (cb) {
+    cb.onchange = function () {
+      var r = d.rules[+cb.dataset.ep];
+      guardToggle(cb, 'ep|' + r.keyword + '|' + r.subject, function (v) { r.enabled = v; },
+        'guardEpSet', function (v) { return { keyword: r.keyword, subject: r.subject, enabled: v }; },
+        function (v) { return label(r) + 'を' + (v ? '有効' : '無効') + 'にしました'; });
+    };
+  });
+  document.getElementById('geEpAdd').onclick = function () {
+    var v = function (id) { return document.getElementById(id).value.trim(); };
+    var req = { keyword: v('geEpKeyword'), subject: v('geEpSubject'), memo: v('geEpMemo') };
+    if (!req.keyword) { guardMsg('error', 'キーワードを入れてください'); return; }
+    if (d.rules.some(function (r) { return r.keyword === req.keyword && r.subject === req.subject; })) { guardMsg('error', '同じルールがすでにあります（スイッチで切り替えてください）'); return; }
+    guardCall('guardEpAdd', req, label(req) + 'を追加しました', true);
   };
 }
 
