@@ -97,6 +97,7 @@
       '<div><label class="field" for="ntSTo">第◯回まで</label><input type="number" id="ntSTo" min="1" max="30" inputmode="numeric"></div></div>' +
       '<label class="field" for="ntSParts">部の数</label><input type="number" id="ntSParts" min="1" max="6" value="3" inputmode="numeric">' +
       '<div id="ntSSplit" class="muted" style="font-size:13px;margin-top:4px"></div>' +
+      (d.fixedParts ? '<div class="muted" style="font-size:13px;margin-top:2px">いまは ' + d.fixedParts + '部・第1回〜実施回で固定です（タスクを作る側が対応するまで）</div>' : '') +
       '<label class="check"><input type="checkbox" id="ntSUseEp" checked>予想問題を使う</label>' +
       '<div id="ntSEp" class="muted" style="font-size:13px"></div>' +
       '<label class="field" for="ntSMemo">メモ（任意・200字まで）</label><textarea id="ntSMemo" maxlength="200" rows="2"></textarea>' +
@@ -105,11 +106,13 @@
     var reset = function () {
       var t = curTest();
       $('ntSFrom').value = 1; $('ntSTo').value = t ? t.kai : 14;
+      if (d.fixedParts) $('ntSParts').value = d.fixedParts;
       studyCheck();
     };
     $('ntSTest').onchange = reset;
     ['ntSFrom', 'ntSTo', 'ntSParts', 'ntSUseEp'].forEach(function (id) { $(id).oninput = studyCheck; $(id).onchange = studyCheck; });
     $('ntSSend').onclick = studySend;
+    if (d.fixedParts) ['ntSFrom', 'ntSTo', 'ntSParts'].forEach(function (id) { $(id).disabled = true; });
     reset();
   }
   function curTest() {
