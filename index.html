@@ -12,20 +12,20 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=33">
+  <link rel="stylesheet" href="css/app.css?v=34">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=33"></script>
-  <script src="js/api.js?v=33"></script>
-  <script src="js/auth.js?v=33"></script>
-  <script src="js/app.js?v=33"></script>
-  <script src="js/camera.js?v=33"></script>
-  <script src="js/scores.js?v=33"></script>
-  <script src="js/jump.js?v=33"></script>
-  <script src="js/update.js?v=33"></script>
-  <script src="js/mdview.js?v=33"></script>
-  <script src="js/aitips.js?v=33"></script>
-  <script src="js/notes.js?v=33" defer></script>
-  <script src="js/dash.js?v=33" defer></script>
+  <script src="config.js?v=34"></script>
+  <script src="js/api.js?v=34"></script>
+  <script src="js/auth.js?v=34"></script>
+  <script src="js/app.js?v=34"></script>
+  <script src="js/camera.js?v=34"></script>
+  <script src="js/scores.js?v=34"></script>
+  <script src="js/jump.js?v=34"></script>
+  <script src="js/update.js?v=34"></script>
+  <script src="js/mdview.js?v=34"></script>
+  <script src="js/aitips.js?v=34"></script>
+  <script src="js/notes.js?v=34" defer></script>
+  <script src="js/dash.js?v=34" defer></script>
 </head>
 <body>
 <header>
@@ -280,6 +280,7 @@
         <input type="search" id="aitSearch" class="ait-search" placeholder="文字で検索" autocomplete="off">
       </section>
       <div id="aitList"></div>
+      <div id="aitPickBar" class="ait-pickbar hidden" role="region" aria-label="選んだカード"></div>
     </div>
     <section class="card">
       <div id="aitSummary" class="muted" style="font-size:14px;white-space:pre-line"></div>
@@ -382,6 +383,17 @@
     <div class="row">
       <button id="confirmNo" class="btn secondary">やめる</button>
       <button id="confirmYes" class="btn">送信する</button>
+    </div>
+  </div>
+</div>
+<div id="aitBundleBox" class="hidden" role="dialog" aria-modal="true" aria-labelledby="aitBundleH">
+  <div class="panel">
+    <h3 id="aitBundleH">まとめて会議に出す</h3>
+    <div id="aitBundleBody"></div>
+    <div id="aitBundleMsg" class="muted" role="status"></div>
+    <div class="row">
+      <button id="aitBundleNo" class="btn secondary">やめる</button>
+      <button id="aitBundleYes" class="btn">送る</button>
     </div>
   </div>
 </div>

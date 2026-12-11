@@ -5,6 +5,10 @@
 // ・判定はすぐ次のカードへ進め、送信は裏で1件ずつ順に送る（失敗したらそのカードを先頭に戻して知らせる）
 // ・採用したら裏で Gemini の実装メモを作らせる（待たない）
 // ・一覧：タグで絞り込み・文字検索。採用は「会議に出す」で会議画面の発議フォームを下書き入りで開くだけ（送るのは本人の発議ボタン）
+// ・採用一覧（v34〜）：Gemini が付けたテーマごとにまとめて出す（同じテーマ＝まとめ候補）。チェックで複数選び「まとめて会議に出す」
+//   → 確認画面1つ（枚数・タイトル・会議に聞くこと。開くときに体制プロフィールで1回だけ再確認）→「送る」で確定（戻せない）。
+//   6枚以上は「多めなので分けてもいいよ」。まとめ1回＝1日5件枠の1件
+// ・「導入済みかも」のフラグ（理由付き）：「もう使ってる」で消して元リンクだけ残す（導入数に入れない）／「まだ使ってない」でフラグだけ消す
 // ・カードの中身は外部の投稿なので、画面に出すときは必ず esc() を通す。リンクは https のものだけ
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -16,6 +20,9 @@
   var tab = 'judge';
   var filt = { hold: { tag: '', q: '' }, adopt: { tag: '', q: '' }, reject: { tag: '', q: '' } };
   var proposeId = null;      // 会議フォームに下書きを入れたカード
+  var picked = {};           // 採用一覧で選んだカード（id → true）
+  var bundle = null;         // 確認画面の中身 {ids, items, title, ask, left, recheck, out:{id:1}, busy, loading}
+  var backfillTried = false; // テーマ・導入済み判定の後付けは画面を開いている間に1回だけ頼む
 
   function e(s) { return window.esc ? esc(s) : String(s); }
   function link(u, text) {
@@ -34,6 +41,8 @@
       // 送信待ち・送信中の判定は、サーバー側がまだ未判定でも残りに入れない
       var busy = {}; undoStack.forEach(function (h) { if (!h.settled) busy[h.card.id] = 1; });
       queue = d.judge.filter(function (c) { return !busy[c.id]; });
+      var have = {}; d.adopt.forEach(function (c) { have[c.id] = 1; });
+      Object.keys(picked).forEach(function (id) { if (!have[id]) delete picked[id]; });
       render();
     }, function (err) {
       if (err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
@@ -56,6 +65,7 @@
     $('aitJudgeTab').classList.toggle('hidden', tab !== 'judge');
     $('aitListTab').classList.toggle('hidden', tab === 'judge');
     if (tab === 'judge') renderJudge(); else renderList(tab);
+    renderPickBar();
   }
 
   // ---------- 判定 ----------
@@ -106,7 +116,9 @@
       h.settled = true;
       if (!r.ok) throw new Error(r.error);
       move(c, d, r.entry);
-      if (r.needMemo) api('ai_tips_memo', { id: c.id }).then(function (m) { if (m && m.ok) { c.dec.memo = m.memo; if (tab === 'adopt') render(); } }, function () {});
+      if (r.needMemo) api('ai_tips_memo', { id: c.id }).then(function (m) {
+        if (m && m.ok) { if (m.entry) c.dec = m.entry; else c.dec.memo = m.memo; if (tab === 'adopt') render(); }
+      }, function () {});
       return r.entry.at;
     }).catch(function (err) {
       h.settled = true;
@@ -224,36 +236,208 @@
     var words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
     var list = all.filter(function (c) {
       if (f.tag && (c.tags || []).indexOf(f.tag) < 0) return false;
-      var hay = [c.title, c.content, c.author, (c.merits || []).join(' '), (c.demerits || []).join(' '), c.dec && c.dec.memo].join(' ').toLowerCase();
+      var hay = [c.title, c.content, c.author, (c.merits || []).join(' '), (c.demerits || []).join(' '), c.dec && c.dec.memo, c.dec && c.dec.theme].join(' ').toLowerCase();
       return words.every(function (w) { return hay.indexOf(w) >= 0; });
     });
-    var left = data ? data.proposeLeft : 0;
     var head = '';
-    if (kind === 'adopt') head = '<div class="ait-quota ' + (left ? '' : 'zero') + '">AI活用から会議に出せるのは1日' + (data ? data.proposeLimit : 5) + '件まで：<b>今日はあと' + left + '件</b>' + (left ? '' : '（残りは会議待ち）') + '</div>';
+    if (kind === 'adopt') { renderAdopt(list, all); return; }
     if (kind === 'hold') head = '<div class="muted small-note">保留は7日たつと判定に戻ります（3回目は保留できません）</div>';
     if (kind === 'reject') head = '<div class="muted small-note">不採用は30日で消えます</div>';
-    var waitNo = 0;
     $('aitList').innerHTML = head + (list.length ? list.map(function (c) {
       var d = c.dec || {}, extra = '';
       if (kind === 'hold') extra = '<div class="muted">判定に戻る日: ' + e((d.holdUntil || '').slice(0, 10)) + '（保留 ' + e(d.holdCount) + '回目）</div>';
-      if (kind === 'adopt') {
-        waitNo++;
-        extra = '<div class="ait-memo"><b>実装メモ（Gemini の下書き）</b>' +
-          (d.memo ? '<pre>' + e(d.memo) + '</pre>' : '<div class="muted">' + (d.memoErr ? '作れませんでした: ' + e(d.memoErr) : '作成中か、まだありません') + '</div>') +
-          '<button type="button" class="btn secondary small" data-act="memo" data-id="' + e(c.id) + '">' + (d.memo ? '作り直す' : '作る') + '</button></div>' +
-          '<button type="button" class="btn small" data-act="propose" data-id="' + e(c.id) + '"' + (left ? '' : ' disabled') + '>' + (left ? '会議に出す（下書きを開く）' : '今日はあと0件') + '</button>' +
-          (left ? '' : '<span class="ait-badge">会議待ち ' + waitNo + '番目</span>');
-      }
-      return '<details class="card ait-row"><summary><div class="ait-top">' + tagsHtml(c) + stars(c.score) + '</div><b>' + e(c.title) + '</b>' +
-        '<div class="muted ait-rowmeta">♥ ' + e(c.likes) + '　' + e((d.at || '').slice(0, 10)) + ' 判定　#' + e(c.serial) + '</div></summary>' +
-        '<p class="ait-body full">' + e(c.content) + '</p>' +
-        '<div class="ait-md"><b>メリット</b><ul>' + c.merits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul>' +
-        '<b>デメリット</b><ul>' + c.demerits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul></div>' +
-        '<div class="ait-links">' + link(c.url) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' + extra +
-        '<button type="button" class="btn secondary small" data-act="reset" data-id="' + e(c.id) + '">判定に戻す</button></details>';
+      return rowHtml(c, kind, extra, '');
     }).join('') : '<section class="card muted">' + (all.length ? '条件に合うカードはありません' : 'まだありません') + '</section>');
+    bindList(kind);
+  }
+
+  function rowHtml(c, kind, extra, badges) {
+    var d = c.dec || {};
+    return '<details class="card ait-row" data-id="' + e(c.id) + '"><summary><div class="ait-top">' + tagsHtml(c) + badges + stars(c.score) + '</div><b>' + e(c.title) + '</b>' +
+      '<div class="muted ait-rowmeta">♥ ' + e(c.likes) + '　' + e((d.at || '').slice(0, 10)) + ' 判定　#' + e(c.serial) + '</div></summary>' +
+      '<p class="ait-body full">' + e(c.content) + '</p>' +
+      '<div class="ait-md"><b>メリット</b><ul>' + c.merits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul>' +
+      '<b>デメリット</b><ul>' + c.demerits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul></div>' +
+      '<div class="ait-links">' + link(c.url) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' + extra +
+      '<button type="button" class="btn secondary small" data-act="reset" data-id="' + e(c.id) + '">判定に戻す</button></details>';
+  }
+
+  function bindList(kind) {
     $('aitList').querySelectorAll('button[data-act]').forEach(function (b) {
       b.onclick = function () { listAction(kind, b.dataset.act, b.dataset.id, b); };
+    });
+  }
+
+  function adoptDays(c) { return Number(c.adoptDays) || 0; }   // サーバーの時計で数える（朝の通知の「採用のまま7日以上」と同じ）
+
+  /** 採用一覧：テーマごと（採用した順）。チェックで選んで「まとめて会議に出す」 */
+  function renderAdopt(list, all) {
+    var left = data ? data.proposeLeft : 0, groups = [], byTheme = {}, waitNo = 0;
+    list.forEach(function (c) {
+      var t = (c.dec && c.dec.theme) || '';
+      if (!byTheme[t]) { byTheme[t] = { theme: t, cards: [] }; if (t) groups.push(byTheme[t]); }
+      byTheme[t].cards.push(c);
+    });
+    if (byTheme['']) groups.push(byTheme['']);
+    var head = head0() + '<div class="muted small-note">同じテーマはまとめ候補です。チェックで選んで「まとめて会議に出す」（1枚でも出せます）</div>';
+    var html = groups.map(function (g) {
+      var ids = g.cards.map(function (c) { return c.id; }), allOn = ids.every(function (id) { return picked[id]; });
+      return '<div class="ait-group"><div class="ait-ghead"><span class="ait-theme' + (g.theme ? '' : ' none') + '">' + e(g.theme || 'テーマなし（付けるまで少し待つか「作る」）') + '</span>' +
+        '<span class="muted">' + g.cards.length + '枚</span>' +
+        (g.cards.length > 1 ? '<button type="button" class="linkbtn" data-gpick="' + e(g.theme) + '">' + (allOn ? '選ぶのをやめる' : 'このテーマをまとめて選ぶ') + '</button>' : '') + '</div>' +
+        g.cards.map(function (c) {
+          var d = c.dec || {}, days = adoptDays(c), badges = '';
+          if (d.maybe) badges += '<span class="ait-badge warn">導入済みかも</span>';
+          if (days >= 7) badges += '<span class="ait-badge">採用から' + days + '日</span>';
+          if (!left) { waitNo++; badges += '<span class="ait-badge">会議待ち ' + waitNo + '番目</span>'; }
+          var extra = (d.maybe ? '<div class="ait-flag"><b>導入済みかも</b>：' + e(d.maybeWhy || '体制に似たものがあります') +
+              '<div><button type="button" class="btn small" data-act="used1" data-id="' + e(c.id) + '">もう使ってる</button>' +
+              '<button type="button" class="btn secondary small" data-act="notused" data-id="' + e(c.id) + '">まだ使ってない</button></div></div>' : '') +
+            '<div class="ait-memo"><b>実装メモ（Gemini の下書き）</b>' +
+            (d.memo ? '<pre>' + e(d.memo) + '</pre>' : '<div class="muted">' + (d.memoErr ? '作れませんでした: ' + e(d.memoErr) : '作成中か、まだありません') + '</div>') +
+            '<button type="button" class="btn secondary small" data-act="memo" data-id="' + e(c.id) + '">' + (d.memo ? '作り直す' : '作る') + '</button></div>' +
+            '<button type="button" class="btn secondary small" data-act="propose" data-id="' + e(c.id) + '"' + (left ? '' : ' disabled') + '>' + (left ? '1枚だけ下書きを開く（直してから発議）' : '今日はあと0件') + '</button>' +
+            (d.maybe ? '' : '<button type="button" class="btn secondary small" data-act="used" data-id="' + e(c.id) + '">もう使ってる</button>');
+          return '<div class="ait-pickrow"><label class="ait-pick" title="まとめて会議に出すカードに選ぶ"><input type="checkbox" data-pick="' + e(c.id) + '"' + (picked[c.id] ? ' checked' : '') + '></label>' +
+            rowHtml(c, 'adopt', extra, badges) + '</div>';
+        }).join('') + '</div>';
+    }).join('');
+    $('aitList').innerHTML = head + (list.length ? html : '<section class="card muted">' + (all.length ? '条件に合うカードはありません' : 'まだありません') + '</section>');
+    bindList('adopt');
+    // 選んでも一覧は描き直さない（開いているカードが閉じないように）。チェックとテーマの見出しだけ合わせる
+    var sync = function () {
+      $('aitList').querySelectorAll('input[data-pick]').forEach(function (x) { x.checked = !!picked[x.dataset.pick]; });
+      $('aitList').querySelectorAll('button[data-gpick]').forEach(function (b) {
+        b.textContent = byTheme[b.dataset.gpick].cards.every(function (c) { return picked[c.id]; }) ? '選ぶのをやめる' : 'このテーマをまとめて選ぶ';
+      });
+      renderPickBar();
+    };
+    $('aitList').querySelectorAll('input[data-pick]').forEach(function (x) {
+      x.onchange = function () { if (x.checked) picked[x.dataset.pick] = true; else delete picked[x.dataset.pick]; sync(); };
+    });
+    $('aitList').querySelectorAll('button[data-gpick]').forEach(function (b) {
+      b.onclick = function () {
+        var g = byTheme[b.dataset.gpick], on = !g.cards.every(function (c) { return picked[c.id]; });
+        g.cards.forEach(function (c) { if (on) picked[c.id] = true; else delete picked[c.id]; });
+        sync();
+      };
+    });
+    if (data && data.needCheck && !backfillTried) {
+      backfillTried = true;
+      api('ai_tips_backfill', {}).then(function (r) { if (r && r.ok && r.done) load(true); }, function () {});
+    }
+  }
+  function head0() {
+    var left = data ? data.proposeLeft : 0;
+    return '<div class="ait-quota ' + (left ? '' : 'zero') + '">AI活用から会議に出せるのは1日' + (data ? data.proposeLimit : 5) + '件まで（まとめても1件）：<b>今日はあと' + left + '件</b>' + (left ? '' : '（残りは会議待ち）') + '</div>';
+  }
+
+  function pickedIds() { return data ? data.adopt.filter(function (c) { return picked[c.id]; }).map(function (c) { return c.id; }) : []; }
+
+  function renderPickBar() {
+    var bar = $('aitPickBar'), ids = pickedIds(), left = data ? data.proposeLeft : 0;
+    bar.classList.toggle('hidden', tab !== 'adopt' || !ids.length);
+    if (tab !== 'adopt' || !ids.length) return;
+    bar.innerHTML = '<div class="ait-pbtext"><b>' + ids.length + '枚</b>選んでいます' + (ids.length >= 6 ? '<div class="ait-many">多めなので分けてもいいよ</div>' : '') + '</div>' +
+      '<button type="button" class="btn secondary small" id="aitPickClear">選ぶのをやめる</button>' +
+      '<button type="button" class="btn small" id="aitPickGo"' + (left ? '' : ' disabled') + '>' + (left ? 'まとめて会議に出す' : '今日はあと0件') + '</button>';
+    $('aitPickClear').onclick = function () { picked = {}; render(); };
+    $('aitPickGo').onclick = openBundle;
+  }
+
+  // ---------- まとめて会議に出す：確認画面 ----------
+  function openBundle() {
+    var ids = pickedIds();
+    if (!ids.length) return;
+    bundle = { ids: ids, items: [], out: {}, recheck: {}, busy: false, loading: true, title: '', ask: '', left: data.proposeLeft };
+    $('aitBundleBox').classList.remove('hidden');
+    renderBundle('体制プロフィールで、もう使っていないかを確かめています…');
+    api('ai_tips_bundle_draft', { ids: ids, check: true }).then(function (r) {
+      if (!bundle) return;
+      if (!r.ok) throw new Error(r.error);
+      bundle.items = r.items; bundle.title = r.title; bundle.ask = r.ask; bundle.left = r.left; bundle.loading = false;
+      r.items.forEach(function (x) { if (x.recheck) bundle.recheck[x.id] = x.recheck; });
+      renderBundle(r.rechecked ? '' : '体制プロフィールでの再確認はできませんでした（' + (r.recheckErr || '理由不明') + '）。このまま送れます');
+    }).catch(function (err) {
+      if (!bundle) return;
+      bundle.loading = false; bundle.failed = true;
+      renderBundle('', '確認画面を作れませんでした: ' + err.message);
+    });
+  }
+
+  function bundleKeep() { return bundle.items.filter(function (x) { return !bundle.out[x.id]; }); }
+
+  function renderBundle(note, err) {
+    var b = bundle, keep = b.items.length ? bundleKeep() : [];
+    var body = '';
+    if (b.loading) body = '<div class="muted">' + e(note || '読み込み中…') + '</div>';
+    else if (b.items.length) {
+      body = '<div class="ait-bsum"><b>' + keep.length + '枚</b>を1つの議題にまとめて会議に出します' + (keep.length >= 6 ? '<div class="ait-many">多めなので分けてもいいよ</div>' : '') + '</div>' +
+        '<div class="ait-blabel">議題タイトル</div><div class="ait-bval">' + e(b.title) + '</div>' +
+        '<div class="ait-blabel">カード</div><ol class="ait-blist">' + b.items.map(function (x) {
+          var off = !!b.out[x.id], warn = b.recheck[x.id] || x.maybe;
+          return '<li class="' + (off ? 'off' : '') + '"><span>#' + e(x.serial) + ' ' + e(x.title) + (x.theme ? ' <span class="ait-theme sm">' + e(x.theme) + '</span>' : '') + '</span>' +
+            (warn ? '<div class="ait-bwarn">導入済みかも：' + e(warn) + '</div>' : '') +
+            (warn || off ? '<button type="button" class="linkbtn" data-bout="' + e(x.id) + '">' + (off ? '戻す（入れる）' : '外す') + '</button>' : '') + '</li>';
+        }).join('') + '</ol>' +
+        '<div class="ait-blabel">会議に聞くこと</div><div class="ait-bval">' + e(b.ask) + '</div>' +
+        (note ? '<div class="muted ait-bnote">' + e(note) + '</div>' : '') +
+        '<div class="ait-bnote"><b>「送る」で確定し、戻せません。</b>送ったカードは採用一覧から消え、元リンクと会議番号だけ残ります。AI活用から今日はあと' + e(b.left) + '件（この送信で1件使います）</div>';
+    }
+    $('aitBundleBody').innerHTML = body;
+    var m = $('aitBundleMsg');
+    m.className = err ? 'error' : 'muted'; m.textContent = err || (b.busy ? '送信中…（数十秒かかることがあります。閉じずにお待ちください）' : '');
+    $('aitBundleYes').disabled = b.busy || b.loading || !keep.length || !b.left;
+    $('aitBundleYes').textContent = b.busy ? '送信中…' : '送る';
+    $('aitBundleNo').disabled = b.busy;
+    $('aitBundleBody').querySelectorAll('button[data-bout]').forEach(function (x) {
+      x.onclick = function () { toggleOut(x.dataset.bout); };
+    });
+  }
+
+  /** 外す・戻す：タイトルと会議に聞くことを作り直す（Gemini は呼ばない） */
+  function toggleOut(id) {
+    var b = bundle;
+    if (!b || b.busy || b.loading) return;
+    if (b.out[id]) delete b.out[id]; else b.out[id] = 1;
+    var keep = bundleKeep();
+    if (!keep.length) { renderBundle(); return; }
+    b.loading = true; renderBundle('作り直しています…');
+    api('ai_tips_bundle_draft', { ids: keep.map(function (x) { return x.id; }) }).then(function (r) {
+      if (bundle !== b) return;
+      if (!r.ok) throw new Error(r.error);
+      b.title = r.title; b.ask = r.ask; b.left = r.left; b.loading = false;
+      var at = {}; r.items.forEach(function (x) { at[x.id] = x.at; });
+      b.items.forEach(function (x) { if (at[x.id]) x.at = at[x.id]; });
+      renderBundle();
+    }).catch(function (err) { if (bundle !== b) return; b.loading = false; renderBundle('', err.message); });
+  }
+
+  function closeBundle() { if (bundle && bundle.busy) return; bundle = null; $('aitBundleBox').classList.add('hidden'); }
+
+  function sendBundle() {
+    var b = bundle;
+    if (!b || b.busy || b.loading) return;
+    var keep = bundleKeep();
+    if (!keep.length) return;
+    b.busy = true; renderBundle();
+    var notes = {};
+    keep.forEach(function (x) { if (b.recheck[x.id]) notes[x.id] = b.recheck[x.id]; });
+    api('ai_tips_bundle_propose', { items: keep.map(function (x) { return { id: x.id, at: x.at }; }), notes: notes }).then(function (r) {
+      b.busy = false;
+      if (!r.ok) { renderBundle('', r.error + (r.stale || r.id ? '（「やめる」→「更新」で読み直してください）' : '')); return; }
+      var gone = {}; (r.ids || []).forEach(function (id) { gone[id] = 1; });
+      picked = {};   // 外したカードも選び直しにする
+      if (data) {
+        data.adopt = data.adopt.filter(function (c) { return !gone[c.id]; });
+        data.proposeLeft = r.left; data.proposedToday = data.proposeLimit - r.left;
+      }
+      bundle = null; $('aitBundleBox').classList.add('hidden');
+      msg('会議に出しました（議題#' + (r.num || '?') + '・' + r.count + '枚）。AI活用から今日はあと' + r.left + '件', 'ok');
+      render();
+    }, function (err) {
+      b.busy = false;
+      renderBundle('', '送信に失敗しました: ' + err.message + '（届いたかどうかは「更新」で確かめてください）');
     });
   }
 
@@ -275,8 +459,24 @@
       btn.textContent = '作成中…';
       api('ai_tips_memo', { id: id, force: !!(c.dec && c.dec.memo) }).then(function (r) {
         if (!r.ok) throw new Error(r.error);
-        c.dec.memo = r.memo; c.dec.memoErr = ''; render();
+        if (r.entry) c.dec = r.entry; else { c.dec.memo = r.memo; c.dec.memoErr = ''; } render();
       }).catch(function (err) { btn.disabled = false; btn.textContent = '作る'; msg(err.message, 'error'); });
+    } else if (act === 'used' || act === 'used1') {
+      var go = function () {
+        api('ai_tips_used', { id: id, at: c.dec.at, used: true }).then(function (r) {
+          if (!r.ok) throw new Error(r.error);
+          data.adopt = data.adopt.filter(function (x) { return x.id !== id; }); delete picked[id];
+          msg('「' + c.title + '」をもう使っているものとして消しました（元リンクだけ残します）', 'ok'); render();
+        }).catch(function (err) { btn.disabled = false; msg('記録できませんでした: ' + err.message, 'error'); });
+      };
+      // フラグの「もう使ってる」はそれ自体が確認（1タップ）。フラグのないカードは確認を出す
+      if (act === 'used1') go();
+      else askConfirm('「' + c.title + '」をもう使っているものとして消します。\n元リンクだけ残ります（月の導入数には入りません）。戻せません。よいですか？', 'もう使ってる', go, function () { btn.disabled = false; });
+    } else if (act === 'notused') {
+      api('ai_tips_used', { id: id, at: c.dec.at, used: false }).then(function (r) {
+        if (!r.ok) throw new Error(r.error);
+        c.dec = r.entry; render();
+      }).catch(function (err) { btn.disabled = false; msg('記録できませんでした: ' + err.message, 'error'); });
     } else if (act === 'propose') {
       api('ai_tips_propose_draft', { id: id }).then(function (r) {
         if (!r.ok) throw new Error(r.error);
@@ -351,6 +551,9 @@
     $('aitReload').onclick = function () { load(true); };
     $('aitSearch').oninput = function () { if (filt[tab]) { filt[tab].q = this.value; renderList(tab); } };
     $('aitAddBtn').onclick = function () { var u = $('aitAddUrl').value.trim(); if (u) manualAdd(u); };
+    $('aitBundleNo').onclick = closeBundle;
+    $('aitBundleYes').onclick = sendBundle;
+    $('aitBundleBox').onclick = function (ev) { if (ev.target === this) closeBundle(); };
   });
 
   // ?aiadd=URL（iPhone のショートカットから）：URL を覚えて、ログインが済んだら（afterStart）判定画面で追加する。
