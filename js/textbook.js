@@ -1,12 +1,11 @@
 // 教科書動画の読み取り（v40〜）：ホームの「動画」。教科を選んで動画を撮る／選ぶ → ブラウザでページの写真を切り出す → 外したいものを外して送る。
 // 書き起こしは API（教科書読み取り.js）が時間トリガーで Gemini に頼む。進み具合は 勉強 > 予想問題作成 と、この画面の下に出す。
-// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）v44〜
+// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）v46〜
 //   0.1秒ごと（3分を超える動画は0.2秒ごと）にコマを取り、縮小グレーで前のコマとの差（動き）と鮮明さ（ラプラシアンの分散）を出す。
-//   動きのしきい値は動画ごとに決める（めくりの大きな動きの1割上位 × 0.4。6〜30）。手ぶれでページが途切れないように。
-//   しきい値より下の区間を「めくりの間」とし、その中で差のとくに小さい所が0.2秒ぶん続けば（止まった）1ページ。止まったコマのうち一番鮮明なものを選ぶ。
-//   重複：となりのページ候補の間に「めくり」ほどの大きな動きが無ければ（手ぶれで途切れただけ）同じページとして1枚に。
-//   見た目での同じページ判定はしない（縮小では、レイアウトが似た別ページと、ずれた同じページの区別がつかず、取りこぼしの元になる）。
-//   前のページに戻った場合は2枚になる（見直しで外せる）。最大30枚。
+//   ページの区切りは「めくり」（大きな差が数コマ続く山。手前のページをつかむ小さな山も同じめくりに含める）。
+//   めくりとめくりの間ごとに1ページ（落ち着いている所が0.2秒以上あれば）。その中で動きの小さいコマのうち一番鮮明なものを選ぶ。
+//   しきい値は動画ごと（差の25%点＝手持ちの揺れ を基準に）。止まりを待つやり方（v43・v44）は手持ちの揺れで取りこぼすのでやめた。
+//   見た目での同じページ判定はしない（前のページに戻ると2枚になる。見直しで外せる）。最大30枚。診断（動きのグラフ・数値）は端末の中だけ。
 //   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で1枚ずつ送る。
 (function (root) {
   var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MIN_STILL = 0.2, MAX_PAGES = 30;
@@ -48,13 +47,83 @@
   /** 動画の長さ → コマを取る間隔 */
   function stepFor(dur) { return dur > LONG_VIDEO ? STEP_LONG : STEP; }
   /**
+   * v46〜 の判定：めくり（大きな動きのかたまり）で区切り、区切りの間ごとに1ページ。
+   *   実データ（iPhone・手持ち）：止めていても前のコマとの差は 6〜9 で揺れ続け、「止まり」を待つやり方では取りこぼす。
+   *   一方、紙をめくると 30〜45 の大きな山が数コマ続き、その手前 0.5〜1.5秒に、ページをつかむ中くらいの山が付く。
+   *   1. 静かさの目安 base = 差の25%点。めくりの山 = 局所最大で max(base×3.5, 大きな差(95%点)×0.45, 12) 以上、
+   *      かつ max(base×1.8, めくり×0.4)（act）以上のコマが3つ以上続く/まとまる（一瞬のぶれは数えない）
+   *   2. 動いている範囲がつながる山、1.5秒以内で片方が7割未満の山（つかむ・持ち上げる動き）は1回のめくり。めくりの「動いている範囲」= 山から前後へ act 以上のコマ（0.1秒だけの切れ目は続きとみなす）、前は最大2秒・後ろは最大1秒
+   *   3. 動いている範囲の外（落ち着いている所）が 0.2秒以上あれば1ページ。動きの小さい3割のコマのうち一番鮮明なもの
+   * diffs: m[i]＝コマ i と i-1 の差（m[0] は使わない）、ts: 時刻、sharp: 鮮明さ
+   */
+  function segmentPages(m, ts, sharp, opt) {
+    opt = opt || {};
+    var n = ts.length, max = opt.max || MAX_PAGES, minSharp = opt.minSharp == null ? MIN_SHARP : opt.minSharp, i, k;
+    var out = { pages: [], dropped: 0, flips: [], segs: [], base: 0, thr: 0, act: 0, step: STEP };
+    if (!n) return out;
+    var step = n > 1 ? (ts[n - 1] - ts[0]) / (n - 1) : STEP;
+    var d = m.slice(1).filter(isFinite);
+    var base = quantile(d, 0.25), thr = Math.max(base * 3.5, quantile(d, 0.95) * 0.45, 12), act = Math.max(base * 1.8, thr * 0.4, 4);
+    out.base = base; out.thr = thr; out.act = act; out.step = step;
+    var gap = Math.floor(0.1 / step + 1e-6), back = Math.round(2 / step), fwd = Math.round(1 / step), join = 1.5;
+    var busy = new Uint8Array(n), flips = [];
+    for (i = 1; i < n; i++) {
+      if (!(m[i] >= thr && m[i] >= (m[i - 1] || 0) && m[i] >= (i + 1 < n ? m[i + 1] : 0))) continue;
+      // 山の前後で act 以上のコマを広げる
+      var a = i, b = i, cnt = 1, miss = 0;
+      for (k = i - 1; k >= 1 && i - k <= back; k--) { if (m[k] >= act) { a = k; cnt++; miss = 0; } else if (++miss > gap) break; }
+      miss = 0;
+      for (k = i + 1; k < n && k - i <= fwd; k++) { if (m[k] >= act) { b = k; cnt++; miss = 0; } else if (++miss > gap) break; }
+      if (cnt < 3) continue;   // 一瞬のぶれ
+      var last = flips[flips.length - 1];
+      // 1回のめくり：動いている範囲がつながっている、または 1.5秒以内で片方がはっきり小さい（ページをつかむ・持ち上げる動き）
+      if (last && (a <= last.b + 1 || (ts[i] - ts[last.i] <= join && Math.min(m[i], last.peak) < Math.max(m[i], last.peak) * 0.7))) { last.a = Math.min(last.a, a); last.b = Math.max(last.b, b); if (m[i] > last.peak) { last.peak = m[i]; last.i = i; } continue; }
+      flips.push({ i: i, a: a, b: b, peak: m[i] });
+    }
+    // m[k] はコマ k-1 と k の間の動き。m[a..b] が大きい → 動いている途中のコマは a 〜 b-1（a-1 と b は止まっている側）
+    flips.forEach(function (f) { for (k = f.a; k < f.b; k++) busy[k] = 1; f.t = ts[f.i]; f.t0 = ts[f.a]; f.t1 = ts[Math.max(f.a, f.b - 1)]; });
+    out.flips = flips;
+    var need = Math.max(2, Math.round(0.2 / step) + 1);   // 落ち着いている所が 0.2秒ぶん（コマ数）
+    var segStart = 0;
+    for (i = 0; i <= n; i++) {
+      if (i < n && !busy[i]) continue;
+      if (i > segStart) {
+        var idx = []; for (k = segStart; k < i; k++) idx.push(k);
+        var seg = { t0: ts[segStart], t1: ts[i - 1] };
+        out.segs.push(seg);
+        if (idx.length < need) { seg.kind = 'short'; }
+        else {
+          // 動き：前後の差の大きい方（めくりのすぐ隣のコマは大きく出る）
+          var mv = idx.map(function (k2) { var x = k2 > 0 ? m[k2] : Infinity, y = k2 + 1 < n ? m[k2 + 1] : Infinity; return Math.min(Math.max(isFinite(x) ? x : y, isFinite(y) ? y : x), 1e9); });
+          var cut = quantile(mv, 0.3), best = -1;
+          idx.forEach(function (k2, j) { if (mv[j] <= cut && (best < 0 || sharp[k2] > sharp[best])) best = k2; });
+          seg.t = ts[best]; seg.sharp = sharp[best];
+          if (sharp[best] < minSharp) seg.kind = 'flat';
+          else { seg.kind = 'page'; out.pages.push({ t: ts[best], sharp: sharp[best], i: best }); }
+        }
+      }
+      segStart = i + 1;
+    }
+    out.dropped = Math.max(0, out.pages.length - max);
+    out.pages = out.pages.slice(0, max);
+    return out;
+  }
+  /** samples: [{t, thumb, sharp}] → segmentPages の結果に m を足したもの */
+  function pickPages(samples, opt) {
+    var m = [Infinity];
+    for (var i = 1; i < samples.length; i++) m.push(meanDiff(samples[i].thumb, samples[i - 1].thumb));
+    var r = segmentPages(m, samples.map(function (x) { return x.t; }), samples.map(function (x) { return x.sharp; }), opt);
+    r.m = m;
+    return r;
+  }
+  /**
    * samples: [{t, thumb(グレーの縮小), sharp}]（時間順・一定間隔）→ {pages:[{t, sharp, i}], dropped, move, flip}
    *   1. 前のコマとの差 m[i]。動きのしきい値 move を動画ごとに決め、m < move が続く所を「めくりの間」とする
    *   2. その中に、差がとくに小さい（move の6割未満、またはその区間の一番小さい差の1.5倍以内）所が 0.2秒ぶん続けば止まった＝1ページ
    *      （0.1秒ごとなら同じコマ3枚、0.2秒ごとなら2枚。0.5秒以上の区間はそれだけでページ）。止まったコマのうち一番鮮明なもの
    *   3. となりの候補との間の一番大きな動きが「めくり」に届かなければ同じページ（鮮明な方を残す）
    */
-  function pickPages(samples, opt) {
+  function pickPagesV44(samples, opt) {
     opt = opt || {};
     var n = samples.length, max = opt.max || MAX_PAGES;
     var minSharp = opt.minSharp == null ? MIN_SHARP : opt.minSharp;
@@ -133,7 +202,7 @@
     });
     return { pages: pages.slice(0, MAX_PAGES), dropped: Math.max(0, pages.length - MAX_PAGES) };
   }
-  var TbFrames = { STEP: STEP, pickPagesV43: pickPagesV43, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
+  var TbFrames = { STEP: STEP, pickPagesV43: pickPagesV43, pickPagesV44: pickPagesV44, segmentPages: segmentPages, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
   if (typeof module !== 'undefined' && module.exports) module.exports = TbFrames;
   root.TbFrames = TbFrames;
 })(typeof window !== 'undefined' ? window : this);
@@ -343,26 +412,24 @@
   function r1(x) { return Math.round(x * 10) / 10; }
   function buildDbg(samples, r) {
     r = r || F.pickPages(samples);
-    var r43 = F.pickPagesV43(samples), m = r.m.slice(1).filter(isFinite);
+    var r43 = F.pickPagesV43(samples), r44 = F.pickPagesV44(samples), m = r.m.slice(1).filter(isFinite);
     var srt = m.slice().sort(function (a, b) { return a - b; });
     var qt = function (q) { return srt.length ? srt[Math.min(srt.length - 1, Math.floor(q * (srt.length - 1)))] : 0; };
-    var L = [];
+    var ts = samples.map(function (x) { return x.t; }), L = [], tt = function (x) { return r1(x.t); };
     L.push('教科書読み取りの診断 ' + (window.APP_VERSION || ''));
-    L.push('動画 ' + (st && st.info || '?') + '・コマ ' + r1(r.step) + '秒ごと ' + samples.length + '枚（最後 ' + r1(samples[samples.length - 1].t) + '秒）');
+    L.push('動画 ' + (st && st.info || '?') + '・コマ ' + r1(r.step) + '秒ごと ' + samples.length + '枚（最後 ' + r1(ts[ts.length - 1]) + '秒）');
     L.push('差分: 最小 ' + r1(qt(0)) + ' / 25% ' + r1(qt(0.25)) + ' / 中央 ' + r1(qt(0.5)) + ' / 75% ' + r1(qt(0.75)) + ' / 90% ' + r1(qt(0.9)) + ' / 最大 ' + r1(qt(1)));
-    L.push('しきい値: 動き ' + r1(r.move) + ' / 止まり ' + r1(r.lo) + ' / めくり ' + r1(r.flip));
-    L.push('ページ数: v44 ' + r.pages.length + ' / v43 ' + r43.pages.length);
-    L.push('v44 ページ: ' + r.pages.map(function (p) { return r1(p.t); }).join(' '));
-    L.push('v43 ページ: ' + r43.pages.map(function (p) { return r1(p.t); }).join(' '));
-    var mg = r.log.filter(function (x) { return x.kind === 'merge'; }), sh = r.log.filter(function (x) { return x.kind === 'short' || x.kind === 'flat'; });
-    L.push('まとめた（間の山がめくり未満）' + mg.length + ': ' + mg.map(function (x) { return r1(x.t) + '→' + r1(x.into) + '(山' + r1(x.peak) + ')'; }).join(' '));
-    L.push('外した区間 ' + sh.length + ': ' + sh.map(function (x) { return r1(x.t0) + '-' + r1(x.t1) + (x.kind === 'flat' ? '平ら' : '短(最小差' + r1(x.minM) + ')'); }).join(' '));
-    var peaks = [];
-    for (var i = 2; i < r.m.length - 1; i++) if (r.m[i] >= r.move && r.m[i] >= r.m[i - 1] && r.m[i] > r.m[i + 1]) peaks.push(r1(samples[i].t) + ':' + Math.round(r.m[i]));
-    L.push('山（動き以上の極大）' + peaks.length + ': ' + peaks.join(' '));
+    L.push('しきい値: 静か ' + r1(r.base) + ' / 動き ' + r1(r.act) + ' / めくり ' + r1(r.thr));
+    L.push('ページ数: 今 ' + r.pages.length + ' / v44 ' + r44.pages.length + ' / v43 ' + r43.pages.length);
+    L.push('ページ: ' + r.pages.map(tt).join(' '));
+    L.push('めくり ' + r.flips.length + ': ' + r.flips.map(function (f) { return r1(f.t) + '(' + r1(f.t0) + '-' + r1(f.t1) + ' 山' + Math.round(f.peak) + ')'; }).join(' '));
+    var ng = r.segs.filter(function (x) { return x.kind !== 'page'; });
+    L.push('ページにしなかった間 ' + ng.length + ': ' + ng.map(function (x) { return r1(x.t0) + '-' + r1(x.t1) + (x.kind === 'flat' ? '平ら' : '短い'); }).join(' '));
+    L.push('v44 ページ: ' + r44.pages.map(tt).join(' '));
+    L.push('v43 ページ: ' + r43.pages.map(tt).join(' '));
     L.push('差分（' + r1(r.step) + '秒ごと・整数。最初は0秒→次）:');
     L.push(r.m.slice(1).map(function (x) { return Math.round(x); }).join(' '));
-    return { r: r, r43: r43, samples: samples.map(function (x) { return x.t; }), text: L.join('\n'), head: 'ページ数 v44：' + r.pages.length + '　v43：' + r43.pages.length + '　（しきい値 動き ' + r1(r.move) + '・めくり ' + r1(r.flip) + '）' };
+    return { r: r, r43: r43, r44: r44, samples: ts, text: L.join('\n'), head: 'ページ数 今：' + r.pages.length + '　v44：' + r44.pages.length + '　v43：' + r43.pages.length + '　（めくり ' + r.flips.length + '回）' };
   }
   function renderDbg(d) {
     var box = $('tbDbg');
@@ -380,7 +447,7 @@
     var c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
     var padL = 26, padR = 4, padT = 12, padB = 26, pw = W - padL - padR, ph = H - padT - padB;
     var tEnd = ts[ts.length - 1] || 1, ms = r.m.slice(1).filter(isFinite).sort(function (a, b) { return a - b; });
-    var yMax = Math.max(10, r.flip * 1.4, ms.length ? ms[Math.floor(0.98 * (ms.length - 1))] : 0);
+    var yMax = Math.max(10, r.thr * 1.4, ms.length ? ms[Math.floor(0.98 * (ms.length - 1))] : 0);
     var X = function (t) { return padL + t / tEnd * pw; }, Y = function (v) { return padT + ph - Math.min(v, yMax) / yMax * ph; };
     c.font = '10px sans-serif'; c.fillStyle = '#8e8e93'; c.strokeStyle = '#e5e5ea'; c.lineWidth = 1;
     var tick = tEnd > 120 ? 20 : tEnd > 40 ? 10 : 5;
@@ -389,16 +456,17 @@
       c.save(); c.strokeStyle = col; c.setLineDash(dash); c.beginPath(); c.moveTo(padL, Y(v)); c.lineTo(padL + pw, Y(v)); c.stroke(); c.restore();
       c.fillStyle = col; c.fillText(String(Math.round(v)), 2, Y(v) + 3);
     }
+    c.fillStyle = 'rgba(208,49,45,0.10)';   // めくりの動いている範囲
+    r.flips.forEach(function (f) { c.fillRect(X(f.t0), padT, Math.max(2, X(f.t1) - X(f.t0)), ph); });
     c.strokeStyle = '#5b6b80'; c.lineWidth = 1; c.beginPath();
     for (var i = 1; i < r.m.length; i++) { var x = X(ts[i]), y = Y(r.m[i]); if (i === 1) c.moveTo(x, y); else c.lineTo(x, y); }
     c.stroke();
-    hline(r.lo, '#8e8e93', [2, 3]); hline(r.move, '#e08a00', []); hline(r.flip, '#d0312d', [5, 3]);
+    hline(r.base, '#8e8e93', [2, 3]); hline(r.act, '#e08a00', []); hline(r.thr, '#d0312d', [5, 3]);
     function tri(t, col, up) {
       var x = X(t), y = up ? padT + ph + 2 : padT - 2; c.fillStyle = col; c.beginPath();
       if (up) { c.moveTo(x, y); c.lineTo(x - 4, y + 7); c.lineTo(x + 4, y + 7); } else { c.moveTo(x, y); c.lineTo(x - 4, y - 7); c.lineTo(x + 4, y - 7); }
       c.fill();
     }
-    r.log.forEach(function (x) { if (x.kind === 'merge') tri(x.t, '#a0a0a5', true); });
     r.pages.forEach(function (p) { tri(p.t, '#1e9e4a', true); });
     d.r43.pages.forEach(function (p) { tri(p.t, '#2f6fdb', false); });
   }
@@ -461,7 +529,7 @@
       var r = F.pickPages(samples);
       st.dropped = r.dropped;
       try { st.dbgData = buildDbg(samples, r); } catch (e) { st.dbgData = null; }
-      diag.move = r.move.toFixed(1) + '・めくり ' + r.flip.toFixed(1);
+      diag.move = r.act.toFixed(1) + '・めくり ' + r.thr.toFixed(1);
       if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
       var k = 0;
       $('tbWorkText').textContent = 'ページの写真を作っています… 0 / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
