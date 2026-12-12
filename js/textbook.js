@@ -84,6 +84,34 @@
   function msg(text, cls) { var el = $('tbMsg'); el.className = cls || 'muted'; el.textContent = text || ''; }
   function step(name) { ['tbPick', 'tbWork', 'tbReview', 'tbDone'].forEach(function (id) { $(id).classList.toggle('hidden', id !== name); }); }
 
+  // ---- 画面を点けたままにする（Screen Wake Lock。無い環境では何もしない）。裏に回ると外れるので、戻ったら取り直す
+  var wake = null, wantWake = false, hides = 0, onVisible = [];
+  function wakeOn() {
+    wantWake = true;
+    if (wake || document.hidden || !(navigator.wakeLock && navigator.wakeLock.request)) return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      if (!wantWake) { l.release(); return; }
+      wake = l;
+      l.addEventListener('release', function () { if (wake === l) wake = null; });
+    }, function () {});
+  }
+  function wakeOff() {
+    wantWake = false;
+    if (wake) { var l = wake; wake = null; l.release().catch(function () {}); }
+  }
+  /** 画面に戻ってくるまで待つ */
+  function whenVisible() {
+    if (!document.hidden) return Promise.resolve();
+    return new Promise(function (res) { onVisible.push(res); });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hides++; return; }
+    if (wantWake) wakeOn();
+    var q = onVisible; onVisible = [];
+    q.forEach(function (f) { f(); });
+  });
+  var WAIT_NOTE = '画面を消さずにお待ちください';
+
   // ---- 開く・閉じる
   function open() {
     opened = true; st = null;
@@ -94,7 +122,7 @@
   }
   function close() {
     if (st && st.busy === 'send' && !confirm('送っている途中です。閉じると、残りのページは送られません。閉じますか？')) return;
-    opened = false; cancelRun++;
+    opened = false; cancelRun++; wakeOff();
     $('tbView').classList.add('hidden');
     document.body.style.overflow = '';
     st = null;
@@ -246,9 +274,30 @@
     var my = ++cancelRun, subject = $('tbSubject').value;
     st = { subject: subject, pages: [], busy: 'cut' };
     step('tbWork'); $('tbBar').style.width = '0%'; msg(''); showDiag('');
-    $('tbWorkText').textContent = '動画を読み込んでいます…';
+    $('tbWorkText').textContent = '動画を読み込んでいます…（' + WAIT_NOTE + '）';
+    wakeOn();
     var v = $('tbVideo'), samples = [], small = document.createElement('canvas'), mid = document.createElement('canvas');
-    return loadVideo(file).then(function () {
+    /** シーク。途中で画面が消えて（裏に回って）失敗したら、戻るのを待って動画を読み直し、同じ場所からもう一度 */
+    function seekR(t) {
+      var h0 = hides;
+      return seek(v, t).catch(function (err) {
+        if (hides === h0 && !document.hidden) throw err;
+        $('tbWorkText').textContent = '画面が消えたので止まっています。戻ったら続けます…';
+        return whenVisible().then(function () {
+          if (my !== cancelRun) throw new Error('cancel');
+          return loadVideo(file);
+        }).then(function () { return seek(v, t); }).catch(function (e2) {
+          if (e2 && e2.message === 'cancel') throw e2;
+          var e = new Error('画面が消えたので止まりました。もう一度選んでください'); e.screenOff = true; throw e;
+        });
+      });
+    }
+    return loadVideo(file).catch(function (err) {
+      if (!document.hidden && !hides) throw err;
+      return whenVisible().then(function () { return loadVideo(file); }).catch(function () {
+        var e = new Error('画面が消えたので止まりました。もう一度選んでください'); e.screenOff = true; throw e;
+      });
+    }).then(function () {
       var dur = v.duration, n = Math.floor(dur / F.STEP) + 1, i = 0;
       if (dur > 15 * 60) throw new Error('動画が長すぎます（15分まで）。分けて撮ってください');
       st.info = v.videoWidth + '×' + v.videoHeight + '・' + dur.toFixed(1) + '秒';
@@ -256,14 +305,14 @@
         if (my !== cancelRun) throw new Error('cancel');
         if (i >= n) return;
         var t = Math.min(i * F.STEP, Math.max(0, dur - 0.05));
-        return seek(v, t).then(function () {
+        return seekR(t).then(function () {
           var th = draw(v, THUMB, small), sh = draw(v, SHARP_SIDE, mid), g = grayOf(th);
           if (i === 0) { var s = 0; for (var k = 0; k < g.length; k++) s += g[k]; diag.bright = Math.round(s / g.length); }
           samples.push({ t: t, thumb: g, sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
           i++;
           if (i % 5 === 0 || i === n) {
             $('tbBar').style.width = Math.round(i / n * 90) + '%';
-            $('tbWorkText').textContent = 'ページを探しています… ' + Math.round(i / n * 100) + '%（' + Math.round(t) + '秒 / ' + Math.round(dur) + '秒）';
+            $('tbWorkText').textContent = 'ページを探しています… ' + Math.round(i / n * 100) + '%（' + Math.round(t) + '秒 / ' + Math.round(dur) + '秒）。' + WAIT_NOTE;
           }
           return next();
         });
@@ -273,15 +322,16 @@
       var r = F.pickPages(samples);
       st.dropped = r.dropped;
       if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
-      $('tbWorkText').textContent = 'ページの写真を作っています…';
       var k = 0;
+      $('tbWorkText').textContent = 'ページの写真を作っています… 0 / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
       function shot() {
         if (my !== cancelRun) throw new Error('cancel');
         if (k >= r.pages.length) return;
         var p = r.pages[k++];
-        return seek(v, p.t).then(function () {
+        return seekR(p.t).then(function () {
           st.pages.push({ t: p.t, dataUrl: draw(v, OUT_SIDE).toDataURL('image/jpeg', QUALITY), keep: true });
           $('tbBar').style.width = (90 + Math.round(k / r.pages.length * 10)) + '%';
+          $('tbWorkText').textContent = 'ページの写真を作っています… ' + k + ' / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
           return shot();
         });
       }
@@ -294,10 +344,11 @@
     }).catch(function (err) {
       if (my !== cancelRun) return;
       st = null;
+      wakeOff();
       step('tbPick');
       if (err.message === 'cancel') { msg(''); return; }
       msg(err.message, 'error');
-      showDiag(diagText(v));
+      if (!err.screenOff) showDiag(diagText(v));   // 画面が消えて止まったときは、動画の手がかりは出さない
     });
   }
 
@@ -345,6 +396,8 @@
     var list = kept();
     if (!list.length || st.busy) return;
     st.busy = 'send';
+    wakeOn();
+    var h0 = hides, me = st;
     $('tbSend').disabled = true; $('tbRotate').disabled = true;
     var start = st.jobId ? Promise.resolve({ ok: true, jobId: st.jobId }) : api('tb_start', { subject: st.subject, count: list.length });
     start.then(function (r) {
@@ -352,7 +405,7 @@
       st.jobId = r.jobId; st.next = st.next || 1;
       function one(tries) {
         if (st.next > list.length) return;
-        msg('送っています… ' + st.next + ' / ' + list.length);
+        msg('送っています… ' + st.next + ' / ' + list.length + 'ページ。' + WAIT_NOTE);
         return api('tb_page', { jobId: st.jobId, n: st.next, image: list[st.next - 1].dataUrl }).then(function (r2) {
           if (!r2.ok) throw new Error(r2.error);
           st.next++;
@@ -368,13 +421,25 @@
     }).then(function (r) {
       if (!r.ok) throw new Error(r.error);
       st.busy = '';
+      wakeOff();
       step('tbDone');
       $('tbDoneText').textContent = st.subject + ' の ' + list.length + 'ページを送りました。数分のうちに書き起こしが始まります（1ページ数十秒）。進み具合は下と、勉強 > 予想問題作成 に出ます。';
       msg('');
       loadJobs('tbViewJobs');
     }).catch(function (err) {
+      if (st !== me) return;
       st.busy = '';
-      msg('送れませんでした: ' + err.message + (st.jobId ? '（' + (st.next - 1) + 'ページまでは届いています）' : ''), 'error');
+      var off = hides !== h0 || document.hidden;
+      if (off && !err.auth && !st.autoResumed) {
+        // 画面が消えて通信が切れた：戻ってきたら1回だけ、続きから自動で送る
+        st.autoResumed = true;
+        msg('画面が消えたので送信が止まりました（' + Math.max(0, (st.next || 1) - 1) + 'ページまで届いています）。戻ったら続きから送ります', 'error');
+        whenVisible().then(function () { if (st === me && !st.busy) send(); });
+        $('tbSend').disabled = false; $('tbSend').textContent = st.jobId ? '続きから送る（' + st.next + 'ページ目から）' : kept().length + 'ページを送る';
+        return;
+      }
+      wakeOff();
+      msg((off ? '画面が消えたので送信が止まりました。「続きから送る」を押してください' : '送れませんでした: ' + err.message) + (st.jobId ? '（' + (st.next - 1) + 'ページまでは届いています）' : ''), 'error');
       $('tbSend').disabled = false; $('tbSend').textContent = st.jobId ? '続きから送る（' + st.next + 'ページ目から）' : kept().length + 'ページを送る';
     });
   }
@@ -406,10 +471,10 @@
     ['tbShootIn', 'tbChooseIn'].forEach(function (id) {
       $(id).onchange = function () { var f = this.files[0]; this.value = ''; if (f) analyze(f); };
     });
-    $('tbCancel').onclick = function () { cancelRun++; st = null; step('tbPick'); msg('やめました'); };
+    $('tbCancel').onclick = function () { cancelRun++; st = null; wakeOff(); step('tbPick'); msg('やめました'); };
     $('tbRotate').onclick = rotateAll;
     $('tbSend').onclick = send;
-    $('tbAgain').onclick = function () { st = null; step('tbPick'); msg(''); };
+    $('tbAgain').onclick = function () { cancelRun++; st = null; wakeOff(); step('tbPick'); msg(''); };
     $('tbNew').onclick = function () { st = null; step('tbPick'); msg(''); };
     $('tbJobsReload').onclick = function () { loadJobs('tbJobs'); };
     $('tbViewJobsReload').onclick = function () { loadJobs('tbViewJobs'); };
