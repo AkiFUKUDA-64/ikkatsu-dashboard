@@ -12,20 +12,21 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=34">
+  <link rel="stylesheet" href="css/app.css?v=35">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=34"></script>
-  <script src="js/api.js?v=34"></script>
-  <script src="js/auth.js?v=34"></script>
-  <script src="js/app.js?v=34"></script>
-  <script src="js/camera.js?v=34"></script>
-  <script src="js/scores.js?v=34"></script>
-  <script src="js/jump.js?v=34"></script>
-  <script src="js/update.js?v=34"></script>
-  <script src="js/mdview.js?v=34"></script>
-  <script src="js/aitips.js?v=34"></script>
-  <script src="js/notes.js?v=34" defer></script>
-  <script src="js/dash.js?v=34" defer></script>
+  <script src="config.js?v=35"></script>
+  <script src="js/api.js?v=35"></script>
+  <script src="js/auth.js?v=35"></script>
+  <script src="js/app.js?v=35"></script>
+  <script src="js/camera.js?v=35"></script>
+  <script src="js/scores.js?v=35"></script>
+  <script src="js/jump.js?v=35"></script>
+  <script src="js/update.js?v=35"></script>
+  <script src="js/mdview.js?v=35"></script>
+  <script src="js/aitips.js?v=35"></script>
+  <script src="js/inbox.js?v=35"></script>
+  <script src="js/notes.js?v=35" defer></script>
+  <script src="js/dash.js?v=35" defer></script>
 </head>
 <body>
 <header>
@@ -54,6 +55,7 @@
     <button class="msub" data-page="AI活用" data-tab="hold">保留</button>
     <button class="msub" data-page="AI活用" data-tab="adopt">採用</button>
     <button class="msub" data-page="AI活用" data-tab="reject">不採用</button>
+    <button class="msub" data-page="AI活用" data-tab="maybe">導入済みかも</button>
     <button data-page="開発">開発</button>
     <button id="menuLogout" class="mlogout">ログアウト</button>
     <div class="mver"><span id="menuVer"></span><button type="button" id="menuUpdate" class="mupd">更新</button></div>
@@ -251,6 +253,7 @@
       <button data-tab="hold">保留</button>
       <button data-tab="adopt">採用</button>
       <button data-tab="reject">不採用</button>
+      <button data-tab="maybe">導入済みかも<span id="aitMaybeBadge" class="ait-tabbadge hidden"></span></button>
     </div>
     <div id="aitMsg" class="ait-msg hidden" role="status"></div>
     <div id="aitJudgeTab">
@@ -386,6 +389,21 @@
     </div>
   </div>
 </div>
+<!-- あなた待ち：はい/いいえでさばく（js/inbox.js） -->
+<div id="ibDeck" class="ib-deck hidden" role="dialog" aria-modal="true" aria-label="はい/いいえでさばく">
+  <div class="mdbar"><button id="ibClose" class="btn secondary small">← 閉じる</button><div><b>はい/いいえでさばく</b> <span id="ibLeft" class="muted"></span></div></div>
+  <div class="ib-inner">
+    <div id="ibMsg" class="ib-msg hidden" role="status"></div>
+    <div id="ibStack" class="ait-stack"></div>
+    <div class="ait-btns">
+      <button type="button" id="ibYes" class="ait-btn yes" title="はい（←）">○<small id="ibYesL">はい</small></button>
+      <button type="button" id="ibLater" class="ait-btn hold" title="あとで（↑）">↑<small>あとで</small></button>
+      <button type="button" id="ibNo" class="ait-btn no" title="いいえ（→）">✕<small id="ibNoL">いいえ</small></button>
+    </div>
+    <div class="muted center small-note ait-keys">PC：← はい　→ いいえ　↑ あとで　Z 取り消す　Esc 閉じる</div>
+  </div>
+</div>
+<div id="ibUndo" class="ib-undo hidden" role="status"></div>
 <div id="aitBundleBox" class="hidden" role="dialog" aria-modal="true" aria-labelledby="aitBundleH">
   <div class="panel">
     <h3 id="aitBundleH">まとめて会議に出す</h3>

@@ -9,6 +9,8 @@
 //   → 確認画面1つ（枚数・タイトル・会議に聞くこと。開くときに体制プロフィールで1回だけ再確認）→「送る」で確定（戻せない）。
 //   6枚以上は「多めなので分けてもいいよ」。まとめ1回＝1日5件枠の1件
 // ・「導入済みかも」のフラグ（理由付き）：「もう使ってる」で消して元リンクだけ残す（導入数に入れない）／「まだ使ってない」でフラグだけ消す
+// ・「導入済みかも」タブ（v35〜）：収集の要約と同じ Gemini 呼び出しで「もう使っているものと同じ」と判断されたカード（判定の山には入らない）。
+//   理由を出し、「判定に戻す」／「もう使ってる」（消して元リンクとタイトルだけ残す）。30日そのままだと消える。タブに件数バッジ
 // ・カードの中身は外部の投稿なので、画面に出すときは必ず esc() を通す。リンクは https のものだけ
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -18,7 +20,7 @@
   var undoStack = [];        // 戻す用：{card, d, done: Promise<at>}
   var chain = Promise.resolve();
   var tab = 'judge';
-  var filt = { hold: { tag: '', q: '' }, adopt: { tag: '', q: '' }, reject: { tag: '', q: '' } };
+  var filt = { hold: { tag: '', q: '' }, adopt: { tag: '', q: '' }, reject: { tag: '', q: '' }, maybe: { tag: '', q: '' } };
   var proposeId = null;      // 会議フォームに下書きを入れたカード
   var picked = {};           // 採用一覧で選んだカード（id → true）
   var bundle = null;         // 確認画面の中身 {ids, items, title, ask, left, recheck, out:{id:1}, busy, loading}
@@ -41,9 +43,15 @@
       // 送信待ち・送信中の判定は、サーバー側がまだ未判定でも残りに入れない
       var busy = {}; undoStack.forEach(function (h) { if (!h.settled) busy[h.card.id] = 1; });
       queue = d.judge.filter(function (c) { return !busy[c.id]; });
+      d.maybe = d.maybe || [];
       var have = {}; d.adopt.forEach(function (c) { have[c.id] = 1; });
       Object.keys(picked).forEach(function (id) { if (!have[id]) delete picked[id]; });
       render();
+      // テーマ・導入済み判定の後付け（採用カード）と、判定前のカードの導入済みかもの判定（1回だけ）。画面を開いている間に1回だけ頼む
+      if ((d.needCheck || d.needMaybe) && !backfillTried) {
+        backfillTried = true;
+        api('ai_tips_backfill', {}).then(function (r) { if (r && r.done) load(true); }, function () {});
+      }
     }, function (err) {
       if (err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
       $('aitSummary').textContent = '';
@@ -53,7 +61,8 @@
 
   function summary() {
     if (!data) return '';
-    var s = '判定待ち ' + queue.length + '件・保留 ' + data.hold.length + '件・採用 ' + data.adopt.length + '件・不採用 ' + data.reject.length + '件';
+    var s = '判定待ち ' + queue.length + '件・保留 ' + data.hold.length + '件・採用 ' + data.adopt.length + '件・不採用 ' + data.reject.length + '件' +
+      (data.maybe.length ? '・導入済みかも ' + data.maybe.length + '件' : '');
     if (data.pendingSummary) s += '（要約待ち ' + data.pendingSummary + '件）';
     var r = data.lastRun;
     if (r) s += '\n最後の収集: ' + (r.at || '').replace('T', ' ').slice(5, 16) + '（' + ({ ok: '成功', none: '該当なし', fail: '失敗' }[r.status] || r.status) + '）';
@@ -62,6 +71,8 @@
 
   function render() {
     $('aitSummary').textContent = summary();
+    var mb = $('aitMaybeBadge'), mn = data ? data.maybe.length : 0;
+    mb.textContent = mn; mb.classList.toggle('hidden', !mn);
     $('aitJudgeTab').classList.toggle('hidden', tab !== 'judge');
     $('aitListTab').classList.toggle('hidden', tab === 'judge');
     if (tab === 'judge') renderJudge(); else renderList(tab);
@@ -137,7 +148,7 @@
   /** 判定結果を手元の一覧へ反映する（読み直さない） */
   function move(c, d, entry) {
     if (!data) return;
-    ['hold', 'adopt', 'reject'].forEach(function (k) { data[k] = data[k].filter(function (x) { return x.id !== c.id; }); });
+    ['hold', 'adopt', 'reject', 'maybe'].forEach(function (k) { data[k] = data[k].filter(function (x) { return x.id !== c.id; }); });
     c.dec = entry || { d: '', holdCount: 0 };
     c.noHold = c.dec.holdCount >= 2; c.returned = false;
     if (d === 'hold') data.hold.unshift(c);
@@ -227,7 +238,7 @@
   // ---------- 一覧（保留・採用・不採用） ----------
   function renderList(kind) {
     var f = filt[kind], all = data ? data[kind] : [];
-    $('aitListTitle').textContent = { hold: '保留', adopt: '採用', reject: '不採用' }[kind];
+    $('aitListTitle').textContent = { hold: '保留', adopt: '採用', reject: '不採用', maybe: '導入済みかも' }[kind];
     $('aitTagFilter').innerHTML = ['', 'Muse', 'Claude', 'Gemini'].map(function (t) {
       return '<button type="button" data-t="' + t + '" class="' + (f.tag === t ? 'on' : '') + '">' + (t || 'すべて') + '</button>';
     }).join('');
@@ -243,23 +254,32 @@
     if (kind === 'adopt') { renderAdopt(list, all); return; }
     if (kind === 'hold') head = '<div class="muted small-note">保留は7日たつと判定に戻ります（3回目は保留できません）</div>';
     if (kind === 'reject') head = '<div class="muted small-note">不採用は30日で消えます</div>';
+    if (kind === 'maybe') head = '<div class="muted small-note">Gemini が「もう使っているものと同じ」と判断したカードです（判定の山には入りません）。違っていたら「判定に戻す」。30日そのままだと消えます</div>';
     $('aitList').innerHTML = head + (list.length ? list.map(function (c) {
       var d = c.dec || {}, extra = '';
       if (kind === 'hold') extra = '<div class="muted">判定に戻る日: ' + e((d.holdUntil || '').slice(0, 10)) + '（保留 ' + e(d.holdCount) + '回目）</div>';
+      if (kind === 'maybe') {
+        extra = '<div class="ait-flag"><b>何と同じと思ったか</b><div>' + e(c.maybeWhy || '') + '</div>' +
+          '<div><button type="button" class="btn small" data-act="mback" data-id="' + e(c.id) + '">判定に戻す</button>' +
+          '<button type="button" class="btn secondary small" data-act="mused" data-id="' + e(c.id) + '">もう使ってる</button></div></div>';
+        return rowHtml(c, kind, extra, '<span class="ait-badge warn">導入済みかも</span>', true);
+      }
       return rowHtml(c, kind, extra, '');
     }).join('') : '<section class="card muted">' + (all.length ? '条件に合うカードはありません' : 'まだありません') + '</section>');
     bindList(kind);
   }
 
-  function rowHtml(c, kind, extra, badges) {
+  function rowHtml(c, kind, extra, badges, noReset) {
     var d = c.dec || {};
     return '<details class="card ait-row" data-id="' + e(c.id) + '"><summary><div class="ait-top">' + tagsHtml(c) + badges + stars(c.score) + '</div><b>' + e(c.title) + '</b>' +
-      '<div class="muted ait-rowmeta">♥ ' + e(c.likes) + '　' + e((d.at || '').slice(0, 10)) + ' 判定　#' + e(c.serial) + '</div></summary>' +
+      '<div class="muted ait-rowmeta">♥ ' + e(c.likes) + '　' + (kind === 'maybe' ? e((c.maybeSince || '').slice(0, 10)) + ' から導入済みかも'
+        : e((d.at || '').slice(0, 10)) + ' 判定') + '　#' + e(c.serial) + '</div>' +
+      (kind === 'maybe' && c.maybeWhy ? '<div class="ait-why">' + e(c.maybeWhy) + '</div>' : '') + '</summary>' +
       '<p class="ait-body full">' + e(c.content) + '</p>' +
       '<div class="ait-md"><b>メリット</b><ul>' + c.merits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul>' +
       '<b>デメリット</b><ul>' + c.demerits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul></div>' +
       '<div class="ait-links">' + link(c.url) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' + extra +
-      '<button type="button" class="btn secondary small" data-act="reset" data-id="' + e(c.id) + '">判定に戻す</button></details>';
+      (noReset ? '' : '<button type="button" class="btn secondary small" data-act="reset" data-id="' + e(c.id) + '">判定に戻す</button>') + '</details>';
   }
 
   function bindList(kind) {
@@ -322,10 +342,6 @@
         sync();
       };
     });
-    if (data && data.needCheck && !backfillTried) {
-      backfillTried = true;
-      api('ai_tips_backfill', {}).then(function (r) { if (r && r.ok && r.done) load(true); }, function () {});
-    }
   }
   function head0() {
     var left = data ? data.proposeLeft : 0;
@@ -476,6 +492,21 @@
       api('ai_tips_used', { id: id, at: c.dec.at, used: false }).then(function (r) {
         if (!r.ok) throw new Error(r.error);
         c.dec = r.entry; render();
+      }).catch(function (err) { btn.disabled = false; msg('記録できませんでした: ' + err.message, 'error'); });
+    } else if (act === 'mback') {
+      api('ai_tips_maybe_back', { id: id }).then(function (r) {
+        if (!r.ok) throw new Error(r.error);
+        data.maybe = data.maybe.filter(function (x) { return x.id !== id; });
+        c.maybeWhy = ''; c.noHold = (c.dec && c.dec.holdCount || 0) >= 2;
+        if (c.dec && c.dec.d === 'hold') data.hold.unshift(c); else queue.push(c);
+        msg('「' + c.title + '」を判定に戻しました', 'ok'); render();
+      }).catch(function (err) { btn.disabled = false; msg('戻せませんでした: ' + err.message, 'error'); });
+    } else if (act === 'mused') {
+      // 「導入済みかも」はそれ自体が確認（1タップ）。消して元リンクとタイトルだけ残す
+      api('ai_tips_used', { id: id, from: 'maybe', used: true }).then(function (r) {
+        if (!r.ok) throw new Error(r.error);
+        data.maybe = data.maybe.filter(function (x) { return x.id !== id; });
+        msg('「' + c.title + '」をもう使っているものとして消しました（元リンクとタイトルだけ残します）', 'ok'); render();
       }).catch(function (err) { btn.disabled = false; msg('記録できませんでした: ' + err.message, 'error'); });
     } else if (act === 'propose') {
       api('ai_tips_propose_draft', { id: id }).then(function (r) {

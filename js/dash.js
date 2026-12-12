@@ -78,6 +78,7 @@ function esc(s) {
   });
 }
 function loadHome() {
+  if (window.Inbox) Inbox.load();   // AI活用・ルール変更の提案・スワイプの山（js/inbox.js）
   RUN
     .withSuccessHandler(function (d) { renderHome(d.user_actions || []); })
     .withFailureHandler(function () {
@@ -92,6 +93,7 @@ function homeFailed(err) {
   document.getElementById('waitCount').textContent = '!';
 }
 function renderHome(items) {
+  if (window.Inbox) { Inbox.setActions(items); return; }   // 一覧は js/inbox.js が描く（AI活用・提案の行も足す）
   var cnt = document.getElementById('waitCount');
   var body = document.getElementById('waitBody');
   cnt.textContent = items.length + '件';
@@ -1013,6 +1015,11 @@ function loadMeetings(force) {
 }
 document.getElementById('meetReload').onclick = function () { loadMeetings(true); };
 
+// 問いの分け方（v35〜）：API が①②・(1)(2)・1. 2.・問1・Q1・改行・「/」で分けた問いを別々の欄に。
+// 分けたときは上に「問いを◯個に分けました」と出し、「1つにまとめる」で元の1つの文・1欄に戻せる（この表示の間だけ）
+var meetMerged = {};
+function meetQs(m) { return (m.questionsSplit && meetMerged[m.num]) ? [m.questionsRaw] : (m.questions || []); }
+
 function meetCardHtml(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
   var done = MeetSent.get(m.num);
@@ -1029,8 +1036,13 @@ function meetCardHtml(m) {
       return '<label class="opt"><input type="radio" name="' + id + '_c" value="' + esc(o.key) + '">' +
         '<span><b>' + esc(o.key) + '</b>　' + esc(o.text) + '</span></label>';
     }).join('') || '<div class="muted" style="font-size:14px">案の一覧がありません</div>');
-  m.questions.forEach(function (q, i) {
-    h += '<label class="field" for="' + id + '_q' + i + '">' + circled(i) + ' ' + esc(q) + '</label>' +
+  if (m.questionsSplit) {
+    h += '<div class="mt-split muted">' + (meetMerged[m.num] ? '問いを1つにまとめています。' : '問いを' + m.questions.length + '個に分けました。') +
+      '<button type="button" class="linkbtn" id="' + id + '_qmerge">' + (meetMerged[m.num] ? '問いごとに分ける' : '1つにまとめる') + '</button></div>';
+  }
+  var qs = meetQs(m);
+  qs.forEach(function (q, i) {
+    h += '<label class="field" for="' + id + '_q' + i + '">' + (qs.length > 1 ? circled(i) + ' ' : '') + esc(q) + '</label>' +
       '<textarea id="' + id + '_q' + i + '"></textarea>';
   });
   h += '<button class="btn" id="' + id + '_send">判断を送る</button>' +
@@ -1042,16 +1054,35 @@ function bindMeetCard(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
   var card = document.getElementById(id), btn = document.getElementById(id + '_send'), out = document.getElementById(id + '_res');
   if (!btn) return;   // 送信済みのカード（フォームなし）
+  var mg = document.getElementById(id + '_qmerge');
+  if (mg) mg.onclick = function () {
+    // 書きかけの答えは、まとめるときは①②を付けて1欄に、分けるときは1つ目の欄に入れる。選んだ案はそのまま
+    var prev = meetQs(m).map(function (q, i) { return document.getElementById(id + '_q' + i).value.trim(); });
+    var toMerge = !meetMerged[m.num];
+    var keep = card.querySelector('input[name="' + id + '_c"]:checked');
+    meetMerged[m.num] = toMerge;
+    card.outerHTML = meetCardHtml(m);
+    bindMeetCard(m);
+    var filled = prev.filter(Boolean);
+    if (filled.length) {
+      document.getElementById(id + '_q0').value = toMerge
+        ? prev.map(function (a, i) { return a ? circled(i) + ' ' + a : ''; }).filter(Boolean).join('\n') : filled.join('\n');
+    }
+    if (keep) {
+      document.querySelectorAll('#' + id + ' input[name="' + id + '_c"]').forEach(function (r) { if (r.value === keep.value) r.checked = true; });
+    }
+  };
   btn.onclick = function () {
     var sel = card.querySelector('input[name="' + id + '_c"]:checked');
     if (!sel) { setMsg(out, 'error', '案を選んでください'); return; }
-    var answers = m.questions.map(function (q, i) {
+    var qs = meetQs(m);
+    var answers = qs.map(function (q, i) {
       return { q: q, a: document.getElementById(id + '_q' + i).value.trim() };
     });
     var blank = answers.filter(function (a) { return !a.a; }).length;
     var opt = m.options.filter(function (o) { return o.key === sel.value; })[0];
     var msg = '#' + m.num + ' ' + m.title + '\n\n選んだ案: ' + sel.value + (opt && opt.text ? '（' + opt.text + '）' : '') +
-      (m.questions.length ? '\n\n質問への答え（' + (m.questions.length - blank) + '/' + m.questions.length + '件' +
+      (qs.length ? '\n\n質問への答え（' + (qs.length - blank) + '/' + qs.length + '件' +
         (blank ? '・未記入 ' + blank + '件' : '') + '）\n' +
         answers.map(function (x, i) { return circled(i) + ' ' + x.q + '\n　→ ' + (x.a || '（未記入）'); }).join('\n') : '') +
       '\n\nこの判断を送ります。よいですか？';
