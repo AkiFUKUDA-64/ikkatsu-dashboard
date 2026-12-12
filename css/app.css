@@ -572,3 +572,6 @@ html.stale header::after {
 .se-recent { margin-top: 10px; }
 .se-recent summary { cursor: pointer; font-size: 14px; color: #6e6e73; }
 .se-foot { margin-top: 10px; font-size: 12px; }
+/* v42 教科書の読み取り：失敗したときの手がかり */
+.tb-diag { margin: -6px 4px 12px; font-size: 11px; color: #6e6e73; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.tb-revinfo { font-size: 12px; margin-bottom: 4px; }

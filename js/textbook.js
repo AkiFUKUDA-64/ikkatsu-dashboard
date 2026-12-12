@@ -121,41 +121,120 @@
       el.addEventListener(name, on);
     });
   }
-  function seek(v, t) {
-    if (Math.abs(v.currentTime - t) < 1e-3 && v.readyState >= 2) return Promise.resolve();
-    var p = waitEvent(v, 'seeked', 5000);
-    v.currentTime = t;
-    return p;
+  // ---- 診断（失敗したとき、どの段階で何が起きたかを小さく出す）
+  var diag = {}, curUrl = '';
+  var MEDIA_ERR = { 1: '中断（ABORTED）', 2: '通信（NETWORK）', 3: 'デコード（DECODE）', 4: '形式非対応（SRC_NOT_SUPPORTED）' };
+  function diagText(v) {
+    var d = diag, parts = [];
+    parts.push('段階: ' + (d.stage || '?'));
+    if (v && v.error) parts.push('MediaError ' + v.error.code + ' ' + (MEDIA_ERR[v.error.code] || '') + (v.error.message ? '「' + v.error.message + '」' : ''));
+    if (d.play) parts.push('再生: ' + d.play);
+    parts.push('種類: ' + (d.type || '(空)'));
+    if (d.size != null) parts.push((d.size / 1048576).toFixed(1) + 'MB');
+    if (v) {
+      parts.push('長さ: ' + (isFinite(v.duration) ? v.duration.toFixed(1) + '秒' : String(v.duration)));
+      parts.push('大きさ: ' + v.videoWidth + '×' + v.videoHeight);
+      parts.push('readyState ' + v.readyState + ' / networkState ' + v.networkState);
+    }
+    if (d.bright != null) parts.push('最初のコマの明るさ ' + d.bright);
+    var ios = navigator.userAgent.match(/OS (\d+)_(\d+)/);
+    parts.push((ios ? 'iOS ' + ios[1] + '.' + ios[2] : navigator.userAgent.slice(0, 40)) +
+      ((window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)) ? '・ホーム画面アプリ' : '・ブラウザ'));
+    parts.push(window.APP_VERSION || '');
+    return parts.join(' / ');
   }
+  function showDiag(text) { var el = $('tbDiag'); el.textContent = text || ''; el.classList.toggle('hidden', !text); }
+
+  /** names のどれかが来るまで待つ。video の error が来たら、その MediaError で失敗にする */
+  function waitMedia(v, names, ms, ready) {
+    return new Promise(function (res, rej) {
+      if (ready && ready()) return res();
+      var done = false, timer = setTimeout(function () { finish(new Error('timeout')); }, ms);
+      function ok() { finish(null); }
+      function bad() { finish(new Error('media-error')); }
+      function finish(err) {
+        if (done) return; done = true; clearTimeout(timer);
+        names.forEach(function (n) { v.removeEventListener(n, ok); });
+        v.removeEventListener('error', bad);
+        if (err) rej(err); else res();
+      }
+      names.forEach(function (n) { v.addEventListener(n, ok); });
+      v.addEventListener('error', bad);
+    });
+  }
+  /** シークして、そのコマが描ける状態になるまで待つ（iPhone は seeked のあとも絵が古いことがあるので、次のコマの描画も待つ） */
+  function seek(v, t) {
+    diag.stage = 'シーク';
+    var p = (Math.abs(v.currentTime - t) < 1e-3 && v.readyState >= 2) ? Promise.resolve() : waitMedia(v, ['seeked'], 8000);
+    if (!(Math.abs(v.currentTime - t) < 1e-3 && v.readyState >= 2)) v.currentTime = t;
+    return p.then(function () {
+      if (!v.requestVideoFrameCallback) return;
+      return new Promise(function (res) { var tm = setTimeout(res, 250); v.requestVideoFrameCallback(function () { clearTimeout(tm); res(); }); });
+    }).then(function () {
+      if (v.readyState >= 2) return;
+      return waitMedia(v, ['loadeddata', 'canplay'], 5000);
+    }).then(function () { diag.stage = 'フレーム描画'; });
+  }
+  /**
+   * 動画を読む。iPhone（Safari・ホーム画面アプリ）は再生するまでデータを読まないので、
+   * メタデータを待つ → 音なし・インラインで play() → 少し進んだら pause → コマが描ける状態を待つ、の順にする
+   */
   function loadVideo(file) {
     var v = $('tbVideo');
-    v.muted = true; v.playsInline = true; v.preload = 'auto';
-    if (v.src) URL.revokeObjectURL(v.src);
-    v.src = URL.createObjectURL(file);
-    return waitEvent(v, 'loadeddata', 20000).catch(function () {
-      throw new Error('この動画を読み込めませんでした（この端末で再生できない形式かもしれません。iPhone で撮った動画は iPhone の Safari で選んでください）');
+    diag = { stage: 'ファイル取得', type: file.type || '', size: file.size };
+    if (!file.size) return Promise.reject(new Error('動画ファイルを読めませんでした（大きさが0です）'));
+    try { v.pause(); } catch (e) {}
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.setAttribute('muted', '');
+    v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = 'auto';
+    if (curUrl) URL.revokeObjectURL(curUrl);
+    curUrl = URL.createObjectURL(file);
+    v.src = curUrl;
+    v.load();
+    diag.stage = 'メタデータ';
+    return waitMedia(v, ['loadedmetadata'], 20000, function () { return v.readyState >= 1; }).then(function () {
+      diag.stage = '再生準備';
+      return new Promise(function (res) {
+        var done = false, timer = setTimeout(fin, 4000);
+        function fin() { if (done) return; done = true; clearTimeout(timer); v.removeEventListener('timeupdate', fin); v.removeEventListener('playing', fin); try { v.pause(); } catch (e) {} res(); }
+        v.addEventListener('timeupdate', fin); v.addEventListener('playing', fin);
+        var pl;
+        try { pl = v.play(); } catch (e) { diag.play = '失敗 ' + e.name; return fin(); }
+        if (pl && pl.then) pl.then(function () { diag.play = 'できた'; }, function (e) { diag.play = '拒否 ' + (e && e.name); fin(); });
+      });
     }).then(function () {
-      // iPhone の Safari は一度再生しないとコマを描けないことがある
-      var pl = v.play && v.play();
-      return Promise.resolve(pl).catch(function () {}).then(function () { v.pause(); });
+      if (v.readyState >= 2) return;
+      return waitMedia(v, ['loadeddata', 'canplay'], 15000, function () { return v.readyState >= 2; });
     }).then(function () {
-      if (isFinite(v.duration) && v.duration > 0) return v;
+      if (isFinite(v.duration) && v.duration > 0) return seek(v, 0);
       // 長さの分からない動画（録画したての webm など）：いったん最後へ送って長さを知る
-      var p = waitEvent(v, 'durationchange', 5000).catch(function () {});
+      diag.stage = '長さ';
+      var p = waitMedia(v, ['durationchange'], 5000).catch(function () {});
       v.currentTime = 1e7;
       return p.then(function () { return seek(v, 0); }).then(function () {
         if (!isFinite(v.duration) || !(v.duration > 0)) throw new Error('動画の長さが分かりませんでした');
-        return v;
       });
+    }).then(function () {
+      if (!v.videoWidth || !v.videoHeight) throw new Error('動画の絵の大きさが分かりませんでした');
+      return v;
+    }, function (err) {
+      if (err && (err.message === 'timeout' || err.message === 'media-error')) {
+        throw new Error(err.message === 'media-error'
+          ? 'この動画を読み込めませんでした（' + diag.stage + 'の段階で再生できないと言われました）'
+          : 'この動画を読み込めませんでした（' + diag.stage + 'の段階で止まりました）');
+      }
+      throw err;
     });
   }
-  /** 縦横（回転の情報は再生に使われた向き＝videoWidth/videoHeight のまま描く） */
+  /** 縦横（回転の情報は再生に使われた向き＝videoWidth/videoHeight のまま描く）。canvas は使い回す（iPhone は canvas のメモリが少ない） */
+  var outCv = null;
   function draw(v, side, cv) {
     var w = v.videoWidth, h = v.videoHeight, s = Math.min(1, side / Math.max(w, h));
-    cv = cv || document.createElement('canvas');
-    cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(h * s));
+    cv = cv || outCv || (outCv = document.createElement('canvas'));
+    var W = Math.max(1, Math.round(w * s)), H = Math.max(1, Math.round(h * s));
+    if (cv.width !== W) cv.width = W;
+    if (cv.height !== H) cv.height = H;
     var cx = cv.getContext('2d', { willReadFrequently: true });
-    cx.drawImage(v, 0, 0, cv.width, cv.height);
+    cx.drawImage(v, 0, 0, W, H);
     return cv;
   }
   function grayOf(cv) {
@@ -166,20 +245,21 @@
   function analyze(file) {
     var my = ++cancelRun, subject = $('tbSubject').value;
     st = { subject: subject, pages: [], busy: 'cut' };
-    step('tbWork'); $('tbBar').style.width = '0%'; msg('');
+    step('tbWork'); $('tbBar').style.width = '0%'; msg(''); showDiag('');
     $('tbWorkText').textContent = '動画を読み込んでいます…';
-    var v, samples = [], small = document.createElement('canvas'), mid = document.createElement('canvas');
-    return loadVideo(file).then(function (vid) {
-      v = vid;
+    var v = $('tbVideo'), samples = [], small = document.createElement('canvas'), mid = document.createElement('canvas');
+    return loadVideo(file).then(function () {
       var dur = v.duration, n = Math.floor(dur / F.STEP) + 1, i = 0;
       if (dur > 15 * 60) throw new Error('動画が長すぎます（15分まで）。分けて撮ってください');
+      st.info = v.videoWidth + '×' + v.videoHeight + '・' + dur.toFixed(1) + '秒';
       function next() {
         if (my !== cancelRun) throw new Error('cancel');
         if (i >= n) return;
         var t = Math.min(i * F.STEP, Math.max(0, dur - 0.05));
         return seek(v, t).then(function () {
-          var th = draw(v, THUMB, small), sh = draw(v, SHARP_SIDE, mid);
-          samples.push({ t: t, thumb: grayOf(th), sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
+          var th = draw(v, THUMB, small), sh = draw(v, SHARP_SIDE, mid), g = grayOf(th);
+          if (i === 0) { var s = 0; for (var k = 0; k < g.length; k++) s += g[k]; diag.bright = Math.round(s / g.length); }
+          samples.push({ t: t, thumb: g, sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
           i++;
           if (i % 5 === 0 || i === n) {
             $('tbBar').style.width = Math.round(i / n * 90) + '%';
@@ -192,6 +272,7 @@
     }).then(function () {
       var r = F.pickPages(samples);
       st.dropped = r.dropped;
+      if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
       $('tbWorkText').textContent = 'ページの写真を作っています…';
       var k = 0;
       function shot() {
@@ -207,13 +288,16 @@
       return shot();
     }).then(function () {
       st.busy = '';
-      URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load();
+      v.removeAttribute('src'); v.load();
+      if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = ''; }
       review();
     }).catch(function (err) {
       if (my !== cancelRun) return;
       st = null;
       step('tbPick');
-      msg(err.message === 'cancel' ? '' : err.message, 'error');
+      if (err.message === 'cancel') { msg(''); return; }
+      msg(err.message, 'error');
+      showDiag(diagText(v));
     });
   }
 
@@ -223,6 +307,8 @@
     step('tbReview');
     var n = kept().length;
     $('tbRevHead').textContent = st.subject + '：' + st.pages.length + 'ページ見つかりました' + (st.dropped ? '（30枚を超えた ' + st.dropped + '枚は入れていません。分けて撮ってください）' : '');
+    showDiag(st.pages.length ? '' : st.diag || '');
+    $('tbRevInfo').textContent = st.info ? '動画 ' + st.info : '';
     $('tbGrid').innerHTML = st.pages.length ? st.pages.map(function (p, i) {
       return '<div class="tb-cell' + (p.keep ? '' : ' off') + '"><img src="' + p.dataUrl + '" alt="ページ ' + (i + 1) + '">' +
         '<span class="tb-no">' + (i + 1) + '</span><span class="tb-t">' + p.t.toFixed(1) + '秒</span>' +

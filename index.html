@@ -12,24 +12,24 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=41">
+  <link rel="stylesheet" href="css/app.css?v=42">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=41"></script>
-  <script src="js/api.js?v=41"></script>
-  <script src="js/auth.js?v=41"></script>
-  <script src="js/app.js?v=41"></script>
-  <script src="js/camera.js?v=41"></script>
-  <script src="js/scores.js?v=41"></script>
-  <script src="js/jump.js?v=41"></script>
-  <script src="js/update.js?v=41"></script>
-  <script src="js/mdview.js?v=41"></script>
-  <script src="js/aitips.js?v=41"></script>
-  <script src="js/inbox.js?v=41"></script>
-  <script src="js/sweepposts.js?v=41"></script>
-  <script src="js/textbook.js?v=41"></script>
-  <script src="js/sweepentries.js?v=41"></script>
-  <script src="js/notes.js?v=41" defer></script>
-  <script src="js/dash.js?v=41" defer></script>
+  <script src="config.js?v=42"></script>
+  <script src="js/api.js?v=42"></script>
+  <script src="js/auth.js?v=42"></script>
+  <script src="js/app.js?v=42"></script>
+  <script src="js/camera.js?v=42"></script>
+  <script src="js/scores.js?v=42"></script>
+  <script src="js/jump.js?v=42"></script>
+  <script src="js/update.js?v=42"></script>
+  <script src="js/mdview.js?v=42"></script>
+  <script src="js/aitips.js?v=42"></script>
+  <script src="js/inbox.js?v=42"></script>
+  <script src="js/sweepposts.js?v=42"></script>
+  <script src="js/textbook.js?v=42"></script>
+  <script src="js/sweepentries.js?v=42"></script>
+  <script src="js/notes.js?v=42" defer></script>
+  <script src="js/dash.js?v=42" defer></script>
 </head>
 <body>
 <header>
@@ -416,6 +416,7 @@
     </section>
     <section class="card hidden" id="tbReview">
       <div id="tbRevHead" class="tb-revhead"></div>
+      <div id="tbRevInfo" class="muted tb-revinfo"></div>
       <div class="muted" style="font-size:14px">いらないページは × で外せます（送る前だけ）。横向きになっていたら「向きを直す」</div>
       <div id="tbGrid" class="tb-grid"></div>
       <div class="tb-btns">
@@ -429,6 +430,7 @@
       <button type="button" id="tbNew" class="btn secondary">続けて別の動画を読む</button>
     </section>
     <div id="tbMsg" class="muted" role="status"></div>
+    <div id="tbDiag" class="tb-diag hidden"></div>
     <section class="card">
       <h2>最近の読み取り</h2>
       <div id="tbViewJobs" class="muted">読み込み中…</div>
