@@ -575,3 +575,14 @@ html.stale header::after {
 /* v42 教科書の読み取り：失敗したときの手がかり */
 .tb-diag { margin: -6px 4px 12px; font-size: 11px; color: #6e6e73; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
 .tb-revinfo { font-size: 12px; margin-bottom: 4px; }
+
+/* v45 教科書の読み取り：診断（動きのグラフ・数値） */
+.tb-dbg summary { font-weight: 600; cursor: pointer; }
+.tb-dbg-head { font-size: 13px; margin: 8px 0 6px; line-height: 1.5; }
+.tb-dbg-cv { width: 100%; height: 180px; display: block; background: #fafafa; border-radius: 8px; }
+.tb-dbg-leg { font-size: 11px; color: #6e6e73; margin: 4px 0 8px; line-height: 1.6; }
+.tb-dbg-leg span { white-space: nowrap; margin-right: 6px; }
+.tb-dbg-leg .l-m { color: #5b6b80; } .tb-dbg-leg .l-move { color: #e08a00; } .tb-dbg-leg .l-flip { color: #d0312d; }
+.tb-dbg-leg .l-lo { color: #8e8e93; } .tb-dbg-leg .l-p { color: #1e9e4a; } .tb-dbg-leg .l-mg { color: #a0a0a5; } .tb-dbg-leg .l-43 { color: #2f6fdb; }
+.tb-dbg-text { width: 100%; height: 150px; font: 11px/1.45 ui-monospace, Menlo, monospace; box-sizing: border-box; border: 1px solid #d2d2d7; border-radius: 8px; padding: 6px; user-select: text; -webkit-user-select: text; }
+.tb-dbg-note { font-size: 11px; margin-top: 6px; }

@@ -74,9 +74,10 @@
       if (still && start < 0) start = i;
       if (!still && start >= 0) { runs.push([start, i - 1]); start = -1; }
     }
-    var pages = [];
+    var pages = [], log = [];   // log: 区間ごとの判断（診断用）{a, b, t0, t1, kind: 'page'|'merge'|'short'|'flat', t, peak}
     runs.forEach(function (r) {
-      var minM = Infinity, k;
+      var minM = Infinity, k, L = { t0: samples[Math.max(0, r[0] - 1)].t, t1: samples[r[1]].t };
+      log.push(L);
       for (k = r[0]; k <= r[1]; k++) if (m[k] < minM) minM = m[k];
       var cut = Math.max(lo, minM * 1.5), long = (r[1] - r[0] + 1) * step >= 0.5 - 1e-6;
       var quiet = [], len = 0, ok = long;
@@ -84,25 +85,55 @@
         if (m[k] <= cut) { len++; if (len >= need) ok = true; if (quiet[quiet.length - 1] !== k - 1) quiet.push(k - 1); quiet.push(k); }
         else len = 0;
       }
-      if (!ok || !quiet.length) return;
+      L.minM = minM;
+      if (!ok || !quiet.length) { L.kind = 'short'; return; }
       var best = quiet[0];
       quiet.forEach(function (k2) { if (samples[k2].sharp > samples[best].sharp) best = k2; });
       var s = samples[best];
-      if (s.sharp < minSharp) return;
+      L.t = s.t; L.sharp = s.sharp;
+      if (s.sharp < minSharp) { L.kind = 'flat'; return; }
       var prev = pages[pages.length - 1];
       if (prev) {
         var peak = 0;
         for (k = prev.i + 1; k <= best; k++) if (m[k] > peak) peak = m[k];
+        L.peak = peak;
         if (peak < flip) {   // めくっていない：同じページ
+          L.kind = 'merge'; L.into = prev.t;
           if (s.sharp > prev.sharp) pages[pages.length - 1] = { t: s.t, sharp: s.sharp, i: best };
           return;
         }
       }
+      L.kind = 'page';
       pages.push({ t: s.t, sharp: s.sharp, i: best });
     });
-    return { pages: pages.slice(0, max), dropped: Math.max(0, pages.length - max), move: move, flip: flip };
+    return { pages: pages.slice(0, max), dropped: Math.max(0, pages.length - max), move: move, flip: flip, lo: lo, step: step, m: m, log: log };
   }
-  var TbFrames = { STEP: STEP, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
+  /** v43 までの判定（診断で v44 と比べるためだけに残す）：0.2秒ごと・差 7 未満が 0.4秒以上・似たページ（差 6 未満）は1枚 */
+  function pickPagesV43(samples) {
+    var n = samples.length;
+    if (n > 1 && (samples[n - 1].t - samples[0].t) / (n - 1) < 0.15) samples = samples.filter(function (x, i) { return i % 2 === 0; });
+    var runs = [], start = 0, i;
+    for (i = 1; i <= samples.length; i++) {
+      var moving = i === samples.length || meanDiff(samples[i].thumb, samples[i - 1].thumb) >= 7;
+      if (moving) {
+        if (samples[i - 1].t - samples[start].t >= 0.4 - 1e-6) runs.push([start, i - 1]);
+        start = i;
+      }
+    }
+    var pages = [];
+    runs.forEach(function (r) {
+      var best = r[0];
+      for (var k = r[0]; k <= r[1]; k++) if (samples[k].sharp > samples[best].sharp) best = k;
+      var s = samples[best];
+      if (s.sharp < MIN_SHARP) return;
+      var dup = -1;
+      for (var p = 0; p < pages.length; p++) if (meanDiff(samples[pages[p].i].thumb, s.thumb) < 6) { dup = p; break; }
+      if (dup < 0) pages.push({ t: s.t, sharp: s.sharp, i: best });
+      else if (s.sharp > pages[dup].sharp) pages[dup] = { t: s.t, sharp: s.sharp, i: best };
+    });
+    return { pages: pages.slice(0, MAX_PAGES), dropped: Math.max(0, pages.length - MAX_PAGES) };
+  }
+  var TbFrames = { STEP: STEP, pickPagesV43: pickPagesV43, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
   if (typeof module !== 'undefined' && module.exports) module.exports = TbFrames;
   root.TbFrames = TbFrames;
 })(typeof window !== 'undefined' ? window : this);
@@ -308,10 +339,80 @@
     return F.toGray(d, cv.width, cv.height);
   }
 
+  // ---- 診断：動きの大きさのグラフと数値（端末の中で表示するだけ。どこにも送らない）
+  function r1(x) { return Math.round(x * 10) / 10; }
+  function buildDbg(samples, r) {
+    r = r || F.pickPages(samples);
+    var r43 = F.pickPagesV43(samples), m = r.m.slice(1).filter(isFinite);
+    var srt = m.slice().sort(function (a, b) { return a - b; });
+    var qt = function (q) { return srt.length ? srt[Math.min(srt.length - 1, Math.floor(q * (srt.length - 1)))] : 0; };
+    var L = [];
+    L.push('教科書読み取りの診断 ' + (window.APP_VERSION || ''));
+    L.push('動画 ' + (st && st.info || '?') + '・コマ ' + r1(r.step) + '秒ごと ' + samples.length + '枚（最後 ' + r1(samples[samples.length - 1].t) + '秒）');
+    L.push('差分: 最小 ' + r1(qt(0)) + ' / 25% ' + r1(qt(0.25)) + ' / 中央 ' + r1(qt(0.5)) + ' / 75% ' + r1(qt(0.75)) + ' / 90% ' + r1(qt(0.9)) + ' / 最大 ' + r1(qt(1)));
+    L.push('しきい値: 動き ' + r1(r.move) + ' / 止まり ' + r1(r.lo) + ' / めくり ' + r1(r.flip));
+    L.push('ページ数: v44 ' + r.pages.length + ' / v43 ' + r43.pages.length);
+    L.push('v44 ページ: ' + r.pages.map(function (p) { return r1(p.t); }).join(' '));
+    L.push('v43 ページ: ' + r43.pages.map(function (p) { return r1(p.t); }).join(' '));
+    var mg = r.log.filter(function (x) { return x.kind === 'merge'; }), sh = r.log.filter(function (x) { return x.kind === 'short' || x.kind === 'flat'; });
+    L.push('まとめた（間の山がめくり未満）' + mg.length + ': ' + mg.map(function (x) { return r1(x.t) + '→' + r1(x.into) + '(山' + r1(x.peak) + ')'; }).join(' '));
+    L.push('外した区間 ' + sh.length + ': ' + sh.map(function (x) { return r1(x.t0) + '-' + r1(x.t1) + (x.kind === 'flat' ? '平ら' : '短(最小差' + r1(x.minM) + ')'); }).join(' '));
+    var peaks = [];
+    for (var i = 2; i < r.m.length - 1; i++) if (r.m[i] >= r.move && r.m[i] >= r.m[i - 1] && r.m[i] > r.m[i + 1]) peaks.push(r1(samples[i].t) + ':' + Math.round(r.m[i]));
+    L.push('山（動き以上の極大）' + peaks.length + ': ' + peaks.join(' '));
+    L.push('差分（' + r1(r.step) + '秒ごと・整数。最初は0秒→次）:');
+    L.push(r.m.slice(1).map(function (x) { return Math.round(x); }).join(' '));
+    return { r: r, r43: r43, samples: samples.map(function (x) { return x.t; }), text: L.join('\n'), head: 'ページ数 v44：' + r.pages.length + '　v43：' + r43.pages.length + '　（しきい値 動き ' + r1(r.move) + '・めくり ' + r1(r.flip) + '）' };
+  }
+  function renderDbg(d) {
+    var box = $('tbDbg');
+    if (!d) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    $('tbDbgHead').textContent = d.head;
+    $('tbDbgText').value = d.text;
+    drawDbg(d);
+    box.ontoggle = function () { if (box.open) drawDbg(d); };
+  }
+  function drawDbg(d) {
+    var cv = $('tbDbgCv'), r = d.r, ts = d.samples;
+    var W = cv.clientWidth || 340, H = cv.clientHeight || 180, dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    var c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+    var padL = 26, padR = 4, padT = 12, padB = 26, pw = W - padL - padR, ph = H - padT - padB;
+    var tEnd = ts[ts.length - 1] || 1, ms = r.m.slice(1).filter(isFinite).sort(function (a, b) { return a - b; });
+    var yMax = Math.max(10, r.flip * 1.4, ms.length ? ms[Math.floor(0.98 * (ms.length - 1))] : 0);
+    var X = function (t) { return padL + t / tEnd * pw; }, Y = function (v) { return padT + ph - Math.min(v, yMax) / yMax * ph; };
+    c.font = '10px sans-serif'; c.fillStyle = '#8e8e93'; c.strokeStyle = '#e5e5ea'; c.lineWidth = 1;
+    var tick = tEnd > 120 ? 20 : tEnd > 40 ? 10 : 5;
+    for (var t = 0; t <= tEnd; t += tick) { c.beginPath(); c.moveTo(X(t), padT); c.lineTo(X(t), padT + ph); c.stroke(); c.fillText(t + 's', X(t) - 6, H - 4); }
+    function hline(v, col, dash, label) {
+      c.save(); c.strokeStyle = col; c.setLineDash(dash); c.beginPath(); c.moveTo(padL, Y(v)); c.lineTo(padL + pw, Y(v)); c.stroke(); c.restore();
+      c.fillStyle = col; c.fillText(String(Math.round(v)), 2, Y(v) + 3);
+    }
+    c.strokeStyle = '#5b6b80'; c.lineWidth = 1; c.beginPath();
+    for (var i = 1; i < r.m.length; i++) { var x = X(ts[i]), y = Y(r.m[i]); if (i === 1) c.moveTo(x, y); else c.lineTo(x, y); }
+    c.stroke();
+    hline(r.lo, '#8e8e93', [2, 3]); hline(r.move, '#e08a00', []); hline(r.flip, '#d0312d', [5, 3]);
+    function tri(t, col, up) {
+      var x = X(t), y = up ? padT + ph + 2 : padT - 2; c.fillStyle = col; c.beginPath();
+      if (up) { c.moveTo(x, y); c.lineTo(x - 4, y + 7); c.lineTo(x + 4, y + 7); } else { c.moveTo(x, y); c.lineTo(x - 4, y - 7); c.lineTo(x + 4, y - 7); }
+      c.fill();
+    }
+    r.log.forEach(function (x) { if (x.kind === 'merge') tri(x.t, '#a0a0a5', true); });
+    r.pages.forEach(function (p) { tri(p.t, '#1e9e4a', true); });
+    d.r43.pages.forEach(function (p) { tri(p.t, '#2f6fdb', false); });
+  }
+  function copyDbg() {
+    var ta = $('tbDbgText');
+    var done = function () { $('tbDbgCopy').textContent = 'コピーしました'; setTimeout(function () { $('tbDbgCopy').textContent = '数値をコピー'; }, 2000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); });
+    else { ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} }
+  }
+
   function analyze(file) {
     var my = ++cancelRun, subject = $('tbSubject').value;
     st = { subject: subject, pages: [], busy: 'cut' };
-    step('tbWork'); $('tbBar').style.width = '0%'; msg(''); showDiag('');
+    step('tbWork'); $('tbBar').style.width = '0%'; msg(''); showDiag(''); renderDbg(null);
     $('tbWorkText').textContent = '動画を読み込んでいます…（' + WAIT_NOTE + '）';
     wakeOn();
     var v = $('tbVideo'), samples = [], small = document.createElement('canvas'), mid = document.createElement('canvas');
@@ -359,6 +460,7 @@
     }).then(function () {
       var r = F.pickPages(samples);
       st.dropped = r.dropped;
+      try { st.dbgData = buildDbg(samples, r); } catch (e) { st.dbgData = null; }
       diag.move = r.move.toFixed(1) + '・めくり ' + r.flip.toFixed(1);
       if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
       var k = 0;
@@ -380,8 +482,10 @@
       v.removeAttribute('src'); v.load();
       if (curUrl) { URL.revokeObjectURL(curUrl); curUrl = ''; }
       review();
+      renderDbg(st.dbgData);
     }).catch(function (err) {
       if (my !== cancelRun) return;
+      if (err.message !== 'cancel' && samples.length > 5) { try { renderDbg(buildDbg(samples)); } catch (e) {} }   // 途中まででも、動きのグラフは出す
       st = null;
       wakeOff();
       step('tbPick');
@@ -513,6 +617,7 @@
     $('tbCancel').onclick = function () { cancelRun++; st = null; wakeOff(); step('tbPick'); msg('やめました'); };
     $('tbRotate').onclick = rotateAll;
     $('tbSend').onclick = send;
+    $('tbDbgCopy').onclick = copyDbg;
     $('tbAgain').onclick = function () { cancelRun++; st = null; wakeOff(); step('tbPick'); msg(''); };
     $('tbNew').onclick = function () { st = null; step('tbPick'); msg(''); };
     $('tbJobsReload').onclick = function () { loadJobs('tbJobs'); };
