@@ -726,9 +726,9 @@ function circled(i) { return i < 20 ? String.fromCharCode(0x2460 + i) : '(' + (i
 
 // ---- レポートの添付欄（v38〜）：写真・PDF・Word・Excel・CSV を選ぶ／撮る／Ctrl+V で画像を貼る。1つずつ種類（課題文・実験データ・資料・その他）を付ける ----
 // 中身は pickers[pid] に持つので、一覧を描き直しても選んだファイルは消えない。送る前なら×で外せる
-// 1ファイル10MBまで・1課題5個まで（API でも確かめる）。保存は1ファイルずつ report_attach（同じフォルダの「添付一覧.json」に載る）
+// 1ファイル10MBまで・1課題10個まで（API でも確かめる）。保存は1ファイルずつ report_attach（同じフォルダの「添付一覧.json」に載る）
 var pickers = {};
-var ATT_KINDS = ['課題文', '実験データ', '資料', 'その他'], ATT_MAX_BYTES = 10 * 1024 * 1024, ATT_MAX_FILES = 5;
+var ATT_KINDS = ['課題文', '実験データ', '資料', 'その他'], ATT_MAX_BYTES = 10 * 1024 * 1024, ATT_MAX_FILES = 10;
 var ATT_ACCEPT = '.pdf,.jpg,.jpeg,.png,.heic,.heif,.docx,.xlsx,.csv,image/*,application/pdf';
 var ATT_EXT = /\.(pdf|jpe?g|png|heic|heif|docx|xlsx|csv)$/i;
 function pickerId(key) {
