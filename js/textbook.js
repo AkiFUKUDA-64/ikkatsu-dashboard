@@ -1,13 +1,17 @@
 // 教科書動画の読み取り（v40〜）：ホームの「動画」。教科を選んで動画を撮る／選ぶ → ブラウザでページの写真を切り出す → 外したいものを外して送る。
 // 書き起こしは API（教科書読み取り.js）が時間トリガーで Gemini に頼む。進み具合は 勉強 > 予想問題作成 と、この画面の下に出す。
-// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）
-//   0.2秒ごとにコマを取り、縮小グレーで前のコマとの差と鮮明さ（ラプラシアンの分散）を出す。
-//   差が小さいコマが0.4秒以上続く所を1ページとし、その中で一番鮮明なコマを選ぶ。似たページは鮮明な方の1枚に。最大30枚。
+// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）v44〜
+//   0.1秒ごと（3分を超える動画は0.2秒ごと）にコマを取り、縮小グレーで前のコマとの差（動き）と鮮明さ（ラプラシアンの分散）を出す。
+//   動きのしきい値は動画ごとに決める（めくりの大きな動きの1割上位 × 0.4。6〜30）。手ぶれでページが途切れないように。
+//   しきい値より下の区間を「めくりの間」とし、その中で差のとくに小さい所が0.2秒ぶん続けば（止まった）1ページ。止まったコマのうち一番鮮明なものを選ぶ。
+//   重複：となりのページ候補の間に「めくり」ほどの大きな動きが無ければ（手ぶれで途切れただけ）同じページとして1枚に。
+//   見た目での同じページ判定はしない（縮小では、レイアウトが似た別ページと、ずれた同じページの区別がつかず、取りこぼしの元になる）。
+//   前のページに戻った場合は2枚になる（見直しで外せる）。最大30枚。
 //   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で1枚ずつ送る。
 (function (root) {
-  var STEP = 0.2, MIN_STILL = 0.4, MAX_PAGES = 30;
-  var STILL_DIFF = 7;     // 前のコマとの平均の差（0〜255）がこれ未満なら「止まっている」
-  var SAME_DIFF = 6;      // 選んだページどうしの差がこれ未満なら同じページ
+  var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MIN_STILL = 0.2, MAX_PAGES = 30;
+  var MOVE_MIN = 6, MOVE_MAX = 30, MOVE_FRAC = 0.4;   // 動きのしきい値（前のコマとの平均の差 0〜255）
+  var FLIP_MOVE = 2, FLIP_P90 = 0.8;   // めくり：動きのしきい値の2倍と、大きな動きの1割上位の8割の、大きい方以上
   var MIN_SHARP = 15;     // これより平らなコマ（真っ暗・真っ白）はページにしない
 
   /** RGBA → グレー（0〜255） */
@@ -36,36 +40,69 @@
     var m = sum / n;
     return sq / n - m * m;
   }
+  function quantile(arr, q) {
+    if (!arr.length) return 0;
+    var a = arr.slice().sort(function (x, y) { return x - y; });
+    return a[Math.min(a.length - 1, Math.floor(q * (a.length - 1)))];
+  }
+  /** 動画の長さ → コマを取る間隔 */
+  function stepFor(dur) { return dur > LONG_VIDEO ? STEP_LONG : STEP; }
   /**
-   * samples: [{t, thumb(グレーの縮小), sharp}]（時間順・STEP 秒ごと）→ {pages:[{t, sharp, i}], dropped: 30枚を超えて捨てた数}
-   * 前のコマとの差が STILL_DIFF 未満のコマが続く区間（長さ MIN_STILL 秒以上）を1ページとし、一番鮮明なコマを選ぶ
+   * samples: [{t, thumb(グレーの縮小), sharp}]（時間順・一定間隔）→ {pages:[{t, sharp, i}], dropped, move, flip}
+   *   1. 前のコマとの差 m[i]。動きのしきい値 move を動画ごとに決め、m < move が続く所を「めくりの間」とする
+   *   2. その中に、差がとくに小さい（move の6割未満、またはその区間の一番小さい差の1.5倍以内）所が 0.2秒ぶん続けば止まった＝1ページ
+   *      （0.1秒ごとなら同じコマ3枚、0.2秒ごとなら2枚。0.5秒以上の区間はそれだけでページ）。止まったコマのうち一番鮮明なもの
+   *   3. となりの候補との間の一番大きな動きが「めくり」に届かなければ同じページ（鮮明な方を残す）
    */
   function pickPages(samples, opt) {
     opt = opt || {};
-    var still = opt.still || STILL_DIFF, same = opt.same || SAME_DIFF, minLen = opt.minStill || MIN_STILL, max = opt.max || MAX_PAGES;
+    var n = samples.length, max = opt.max || MAX_PAGES;
     var minSharp = opt.minSharp == null ? MIN_SHARP : opt.minSharp;
-    var runs = [], start = 0;
-    for (var i = 1; i <= samples.length; i++) {
-      var moving = i === samples.length || meanDiff(samples[i].thumb, samples[i - 1].thumb) >= still;
-      if (moving) {
-        if (samples[i - 1].t - samples[start].t >= minLen - 1e-6) runs.push([start, i - 1]);
-        start = i;
-      }
+    if (!n) return { pages: [], dropped: 0, move: 0, flip: 0 };
+    var m = [Infinity], i;
+    for (i = 1; i < n; i++) m.push(meanDiff(samples[i].thumb, samples[i - 1].thumb));
+    var step = n > 1 ? (samples[n - 1].t - samples[0].t) / (n - 1) : STEP;
+    var need = Math.max(1, Math.round((opt.minStill || MIN_STILL) / step));   // 小さい差がいくつ続けば「止まった」か
+    var diffs = m.slice(1), p90 = quantile(diffs, 0.9);
+    var move = opt.still || Math.min(MOVE_MAX, Math.max(MOVE_MIN, p90 * MOVE_FRAC));
+    var flip = opt.flip || Math.max(move * FLIP_MOVE, p90 * FLIP_P90);
+    var lo = move * 0.6;
+    // めくりの間：m[a..b] < move（コマ a-1 〜 b）
+    var runs = [], start = -1;
+    for (i = 1; i <= n; i++) {
+      var still = i < n && m[i] < move;
+      if (still && start < 0) start = i;
+      if (!still && start >= 0) { runs.push([start, i - 1]); start = -1; }
     }
     var pages = [];
     runs.forEach(function (r) {
-      var best = r[0];
-      for (var k = r[0]; k <= r[1]; k++) if (samples[k].sharp > samples[best].sharp) best = k;
+      var minM = Infinity, k;
+      for (k = r[0]; k <= r[1]; k++) if (m[k] < minM) minM = m[k];
+      var cut = Math.max(lo, minM * 1.5), long = (r[1] - r[0] + 1) * step >= 0.5 - 1e-6;
+      var quiet = [], len = 0, ok = long;
+      for (k = r[0]; k <= r[1]; k++) {
+        if (m[k] <= cut) { len++; if (len >= need) ok = true; if (quiet[quiet.length - 1] !== k - 1) quiet.push(k - 1); quiet.push(k); }
+        else len = 0;
+      }
+      if (!ok || !quiet.length) return;
+      var best = quiet[0];
+      quiet.forEach(function (k2) { if (samples[k2].sharp > samples[best].sharp) best = k2; });
       var s = samples[best];
       if (s.sharp < minSharp) return;
-      var dup = -1;
-      for (var p = 0; p < pages.length; p++) if (meanDiff(samples[pages[p].i].thumb, s.thumb) < same) { dup = p; break; }
-      if (dup < 0) pages.push({ t: s.t, sharp: s.sharp, i: best });
-      else if (s.sharp > pages[dup].sharp) pages[dup] = { t: s.t, sharp: s.sharp, i: best };   // 似たページは鮮明な方（並びは最初の位置）
+      var prev = pages[pages.length - 1];
+      if (prev) {
+        var peak = 0;
+        for (k = prev.i + 1; k <= best; k++) if (m[k] > peak) peak = m[k];
+        if (peak < flip) {   // めくっていない：同じページ
+          if (s.sharp > prev.sharp) pages[pages.length - 1] = { t: s.t, sharp: s.sharp, i: best };
+          return;
+        }
+      }
+      pages.push({ t: s.t, sharp: s.sharp, i: best });
     });
-    return { pages: pages.slice(0, max), dropped: Math.max(0, pages.length - max) };
+    return { pages: pages.slice(0, max), dropped: Math.max(0, pages.length - max), move: move, flip: flip };
   }
-  var TbFrames = { STEP: STEP, MAX_PAGES: MAX_PAGES, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
+  var TbFrames = { STEP: STEP, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
   if (typeof module !== 'undefined' && module.exports) module.exports = TbFrames;
   root.TbFrames = TbFrames;
 })(typeof window !== 'undefined' ? window : this);
@@ -165,6 +202,7 @@
       parts.push('readyState ' + v.readyState + ' / networkState ' + v.networkState);
     }
     if (d.bright != null) parts.push('最初のコマの明るさ ' + d.bright);
+    if (d.move != null) parts.push('動きのしきい値 ' + d.move);
     var ios = navigator.userAgent.match(/OS (\d+)_(\d+)/);
     parts.push((ios ? 'iOS ' + ios[1] + '.' + ios[2] : navigator.userAgent.slice(0, 40)) +
       ((window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)) ? '・ホーム画面アプリ' : '・ブラウザ'));
@@ -298,19 +336,19 @@
         var e = new Error('画面が消えたので止まりました。もう一度選んでください'); e.screenOff = true; throw e;
       });
     }).then(function () {
-      var dur = v.duration, n = Math.floor(dur / F.STEP) + 1, i = 0;
+      var dur = v.duration, stp = F.stepFor(dur), n = Math.floor(dur / stp) + 1, i = 0;
       if (dur > 15 * 60) throw new Error('動画が長すぎます（15分まで）。分けて撮ってください');
       st.info = v.videoWidth + '×' + v.videoHeight + '・' + dur.toFixed(1) + '秒';
       function next() {
         if (my !== cancelRun) throw new Error('cancel');
         if (i >= n) return;
-        var t = Math.min(i * F.STEP, Math.max(0, dur - 0.05));
+        var t = Math.min(i * stp, Math.max(0, dur - 0.05));
         return seekR(t).then(function () {
           var th = draw(v, THUMB, small), sh = draw(v, SHARP_SIDE, mid), g = grayOf(th);
           if (i === 0) { var s = 0; for (var k = 0; k < g.length; k++) s += g[k]; diag.bright = Math.round(s / g.length); }
           samples.push({ t: t, thumb: g, sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
           i++;
-          if (i % 5 === 0 || i === n) {
+          if (i % 10 === 0 || i === n) {
             $('tbBar').style.width = Math.round(i / n * 90) + '%';
             $('tbWorkText').textContent = 'ページを探しています… ' + Math.round(i / n * 100) + '%（' + Math.round(t) + '秒 / ' + Math.round(dur) + '秒）。' + WAIT_NOTE;
           }
@@ -321,6 +359,7 @@
     }).then(function () {
       var r = F.pickPages(samples);
       st.dropped = r.dropped;
+      diag.move = r.move.toFixed(1) + '・めくり ' + r.flip.toFixed(1);
       if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
       var k = 0;
       $('tbWorkText').textContent = 'ページの写真を作っています… 0 / ' + r.pages.length + 'ページ。' + WAIT_NOTE;

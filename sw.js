@@ -3,8 +3,8 @@
 // ・?v= 付きのファイルは版ごとに別URLなので、キャッシュをそのまま使う（取り直さない）
 // ・画面そのもの・manifest・アイコンはキャッシュをすぐ返し、裏でネットから取り直して入れ替える（次に開いたときに新しい版）
 // ・version.json は「更新」の判定用なので毎回ネットから（触らない）
-var CACHE = 'ikkatsu-v43';
-var ASSETS = ['./', 'index.html', 'config.js?v=43', 'js/api.js?v=43', 'js/auth.js?v=43', 'js/app.js?v=43', 'js/camera.js?v=43', 'js/scores.js?v=43', 'js/jump.js?v=43', 'js/update.js?v=43', 'js/mdview.js?v=43', 'js/aitips.js?v=43', 'js/inbox.js?v=43', 'js/sweepposts.js?v=43', 'js/textbook.js?v=43', 'js/sweepentries.js?v=43', 'js/notes.js?v=43', 'js/dash.js?v=43', 'css/app.css?v=43',
+var CACHE = 'ikkatsu-v44';
+var ASSETS = ['./', 'index.html', 'config.js?v=44', 'js/api.js?v=44', 'js/auth.js?v=44', 'js/app.js?v=44', 'js/camera.js?v=44', 'js/scores.js?v=44', 'js/jump.js?v=44', 'js/update.js?v=44', 'js/mdview.js?v=44', 'js/aitips.js?v=44', 'js/inbox.js?v=44', 'js/sweepposts.js?v=44', 'js/textbook.js?v=44', 'js/sweepentries.js?v=44', 'js/notes.js?v=44', 'js/dash.js?v=44', 'css/app.css?v=44',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {
