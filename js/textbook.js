@@ -763,8 +763,15 @@
     return r.jobs.map(function (j) {
       var nums = j.stage === '送信中' ? '届いた ' + j.received + ' / ' + j.expected
         : '書き起こし ' + j.ok + ' / ' + j.received + (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + j.failedPages.map(function (n) { return 'p' + (n < 10 ? '0' : '') + n; }).join('・') + '）</span>' : '');
+      // 書き起こせなかったページ：もう一度読ませる・撮り直す（送っている途中は出さない）
+      var fails = j.stage === '送信中' ? '' : (j.failedDetail || []).map(function (f) {
+        return '<div class="tb-fail" data-job="' + e(j.id) + '" data-n="' + f.n + '"><div><b>p' + (f.n < 10 ? '0' : '') + f.n + '</b> 書き起こせませんでした' +
+          (f.error ? '<span class="muted">：' + e(f.error) + '</span>' : '') + '</div>' +
+          '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retry">もう一度読ませる</button>' +
+          '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
+      }).join('');
       return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
-        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div></div>';
+        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails + '</div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
   function loadJobs(boxId) {
@@ -775,7 +782,76 @@
     });
   }
 
-  window.Textbook = { open: open, close: close, loadJobs: function () { loadJobs('tbJobs'); } };
+  function reloadAllJobs() { loadJobs('tbViewJobs'); loadJobs('tbJobs'); }
+
+  // ---- 書き起こせなかったページを直す（もう一度読ませる・撮り直す）
+  /** 撮った写真（iPhone の向きはそのまま）→ 長辺1600px・JPEG 品質0.8 の data URL */
+  function photoToJpeg(file) {
+    function fromImg() {
+      return new Promise(function (res, rej) {
+        var url = URL.createObjectURL(file), img = new Image();
+        img.onload = function () { URL.revokeObjectURL(url); res(img); };
+        img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('この写真を読めませんでした')); };
+        img.src = url;
+      });
+    }
+    var load = window.createImageBitmap ? createImageBitmap(file, { imageOrientation: 'from-image' }).catch(fromImg) : fromImg();
+    return load.then(function (im) {
+      var w = im.width || im.naturalWidth, h = im.height || im.naturalHeight, sc = Math.min(1, OUT_SIDE / Math.max(w, h));
+      if (!w || !h) throw new Error('この写真を読めませんでした');
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(w * sc); cv.height = Math.round(h * sc);
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+      if (im.close) im.close();
+      return cv.toDataURL('image/jpeg', QUALITY);
+    });
+  }
+  var retakeFor = null;   // {jobId, n?, pageNumber?, row}
+  /** 撮り直す：カメラ／写真を選んでもらい、そのページとして足す。opts: {jobId, n} か {jobId, pageNumber}（抜けたページを足すとき） */
+  function retakePage(opts, row) {
+    retakeFor = { jobId: opts.jobId, n: opts.n, pageNumber: opts.pageNumber, row: row || null };
+    var inp = $('tbRetakeIn'); inp.value = ''; inp.click();
+  }
+  function rowMsg(row, text, cls) {
+    var m = row && row.querySelector('.tb-fail-msg');
+    if (m) { m.className = 'tb-fail-msg ' + (cls || 'muted'); m.textContent = text; }
+  }
+  function rowBusy(row, on) { if (row) row.querySelectorAll('button').forEach(function (b) { b.disabled = on; }); }
+  function onRetakeFile(file) {
+    var x = retakeFor; retakeFor = null;
+    if (!x || !file) return;
+    rowBusy(x.row, true); rowMsg(x.row, '写真を縮めています…');
+    photoToJpeg(file).then(function (img) {
+      rowMsg(x.row, '送っています…');
+      var p = { jobId: x.jobId, image: img };
+      if (x.n) p.n = x.n; else p.pageNumber = x.pageNumber;
+      return api('tb_retake', p);
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.error);
+      rowMsg(x.row, '撮り直しを送りました。数分のうちに書き起こします', 'ok');
+      setTimeout(reloadAllJobs, 1500);
+    }).catch(function (err) {
+      rowBusy(x.row, false);
+      if (!err.auth) rowMsg(x.row, '送れませんでした: ' + err.message, 'error');
+    });
+  }
+  function onFailClick(ev) {
+    var b = ev.target.closest && ev.target.closest('.tb-fail button');
+    if (!b) return;
+    var row = b.closest('.tb-fail'), jobId = row.dataset.job, n = Number(row.dataset.n);
+    if (b.dataset.act === 'retake') { retakePage({ jobId: jobId, n: n }, row); return; }
+    rowBusy(row, true); rowMsg(row, '頼んでいます…');
+    api('tb_retry', { jobId: jobId, n: n }).then(function (r) {
+      if (!r.ok) throw new Error(r.error);
+      rowMsg(row, 'もう一度読ませます。数分のうちに書き起こします', 'ok');
+      setTimeout(reloadAllJobs, 1500);
+    }).catch(function (err) {
+      rowBusy(row, false);
+      if (!err.auth) rowMsg(row, 'できませんでした: ' + err.message, 'error');
+    });
+  }
+
+  window.Textbook = { open: open, close: close, loadJobs: function () { loadJobs('tbJobs'); }, retakePage: retakePage, photoToJpeg: photoToJpeg };
 
   document.addEventListener('DOMContentLoaded', function () {
     $('tbOpen').onclick = open;
@@ -792,6 +868,8 @@
     $('tbNew').onclick = function () { st = null; step('tbPick'); msg(''); };
     $('tbJobsReload').onclick = function () { loadJobs('tbJobs'); };
     $('tbViewJobsReload').onclick = function () { loadJobs('tbViewJobs'); };
+    document.addEventListener('click', onFailClick);
+    $('tbRetakeIn').onchange = function () { var f = this.files[0]; this.value = ''; onRetakeFile(f); };
     window.addEventListener('beforeunload', function (ev) { if (st && st.busy === 'send') { ev.preventDefault(); ev.returnValue = ''; } });
   });
 })();
