@@ -1,17 +1,19 @@
 // 教科書動画の読み取り（v40〜）：ホームの「動画」。教科を選んで動画を撮る／選ぶ → ブラウザでページの写真を切り出す → 外したいものを外して送る。
 // 書き起こしは API（教科書読み取り.js）が時間トリガーで Gemini に頼む。進み具合は 勉強 > 予想問題作成 と、この画面の下に出す。
-// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）v46〜
-//   0.1秒ごと（3分を超える動画は0.2秒ごと）にコマを取り、縮小グレーで前のコマとの差（動き）と鮮明さ（ラプラシアンの分散）を出す。
-//   ページの区切りは「めくり」（大きな差が数コマ続く山。手前のページをつかむ小さな山も同じめくりに含める）。
-//   めくりとめくりの間ごとに1ページ（落ち着いている所が0.2秒以上あれば）。その中で動きの小さいコマのうち一番鮮明なものを選ぶ。
-//   しきい値は動画ごと（差の25%点＝手持ちの揺れ を基準に）。止まりを待つやり方（v43・v44）は手持ちの揺れで取りこぼすのでやめた。
-//   見た目での同じページ判定はしない（前のページに戻ると2枚になる。見直しで外せる）。最大30枚。診断（動きのグラフ・数値）は端末の中だけ。
+// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う）v47〜
+//   0.1秒ごと（3分を超える動画は0.2秒ごと）にコマを取り、縮小グレーで前のコマとの差・左右上下のずれ・鮮明さ（ラプラシアンの分散）を出す。
+//   ページの区切りは「めくり」＝大きな差が数コマ続く山（手前のページをつかむ小さな山も同じめくり。ずらせば重なる山＝カメラを動かしただけは除く）。しきい値は動画ごと（差の25%点＝手持ちの揺れが基準）。
+//   めくりとめくりの間（区間）から：カメラを左右（上下）に画面の2割以上動かしていれば、その前後から1枚ずつ（見開きを左右で撮る）。
+//   動きが見えなくても1.5秒以上の区間は前半・後半から1枚ずつ（少し多めに送り、受け取った側がページ番号で重複をまとめる）。ほかは1枚。
+//   各部分では、動きの小さい3割のコマのうち一番鮮明なもの。最大30枚。診断（動きのグラフ・数値）は端末の中だけ。
 //   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で1枚ずつ送る。
 (function (root) {
   var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MIN_STILL = 0.2, MAX_PAGES = 30;
   var MOVE_MIN = 6, MOVE_MAX = 30, MOVE_FRAC = 0.4;   // 動きのしきい値（前のコマとの平均の差 0〜255）
   var FLIP_MOVE = 2, FLIP_P90 = 0.8;   // めくり：動きのしきい値の2倍と、大きな動きの1割上位の8割の、大きい方以上
-  var MIN_SHARP = 15;     // これより平らなコマ（真っ暗・真っ白）はページにしない
+  var MIN_SHARP = 15;
+  var PAN_FRAC = 0.2;     // 区間の中で画面の幅（高さ）の2割以上ずれたら、カメラを左右（上下）に動かした＝2ページ（見開きを左右で撮る）
+  var SPLIT_LONG = 1.5;   // ずれが見えなくても、落ち着いている所がこれ以上長い区間は前半・後半から1枚ずつ（受け取った側がページ番号で重複をまとめる）     // これより平らなコマ（真っ暗・真っ白）はページにしない
 
   /** RGBA → グレー（0〜255） */
   function toGray(rgba, w, h) {
@@ -62,28 +64,74 @@
     var out = { pages: [], dropped: 0, flips: [], segs: [], base: 0, thr: 0, act: 0, step: STEP };
     if (!n) return out;
     var step = n > 1 ? (ts[n - 1] - ts[0]) / (n - 1) : STEP;
-    var d = m.slice(1).filter(isFinite);
+    var fm = m, rm = opt.flipDiff || null;   // めくりは生の差で見る。ずらして重ねた差（rm）は、カメラを動かしただけの山を外すのに使う
+    var d = fm.slice(1).filter(isFinite);
     var base = quantile(d, 0.25), thr = Math.max(base * 3.5, quantile(d, 0.95) * 0.45, 12), act = Math.max(base * 1.8, thr * 0.4, 4);
-    out.base = base; out.thr = thr; out.act = act; out.step = step;
+    out.base = base; out.thr = thr; out.act = act; out.step = step; out.fm = opt.flipDiff || null; out.pans = []; out.shift = opt.shift || null;
     var gap = Math.floor(0.1 / step + 1e-6), back = Math.round(2 / step), fwd = Math.round(1 / step), join = 1.5;
     var busy = new Uint8Array(n), flips = [];
     for (i = 1; i < n; i++) {
-      if (!(m[i] >= thr && m[i] >= (m[i - 1] || 0) && m[i] >= (i + 1 < n ? m[i + 1] : 0))) continue;
+      if (!(fm[i] >= thr && fm[i] >= (fm[i - 1] || 0) && fm[i] >= (i + 1 < n ? fm[i + 1] : 0))) continue;
       // 山の前後で act 以上のコマを広げる
       var a = i, b = i, cnt = 1, miss = 0;
-      for (k = i - 1; k >= 1 && i - k <= back; k--) { if (m[k] >= act) { a = k; cnt++; miss = 0; } else if (++miss > gap) break; }
+      for (k = i - 1; k >= 1 && i - k <= back; k--) { if (fm[k] >= act) { a = k; cnt++; miss = 0; } else if (++miss > gap) break; }
       miss = 0;
-      for (k = i + 1; k < n && k - i <= fwd; k++) { if (m[k] >= act) { b = k; cnt++; miss = 0; } else if (++miss > gap) break; }
+      for (k = i + 1; k < n && k - i <= fwd; k++) { if (fm[k] >= act) { b = k; cnt++; miss = 0; } else if (++miss > gap) break; }
       if (cnt < 3) continue;   // 一瞬のぶれ
+      if (rm) {   // ずらせば重なる（カメラを左右に動かした・手が流れた）だけなら、めくりではない
+        var rmax = 0;
+        for (k = a; k <= b; k++) if (rm[k] > rmax) rmax = rm[k];
+        if (rmax < Math.max(act, thr * 0.5)) { (out.pans = out.pans || []).push({ t: ts[i], peak: fm[i], rest: rmax }); continue; }
+      }
       var last = flips[flips.length - 1];
       // 1回のめくり：動いている範囲がつながっている、または 1.5秒以内で片方がはっきり小さい（ページをつかむ・持ち上げる動き）
-      if (last && (a <= last.b + 1 || (ts[i] - ts[last.i] <= join && Math.min(m[i], last.peak) < Math.max(m[i], last.peak) * 0.7))) { last.a = Math.min(last.a, a); last.b = Math.max(last.b, b); if (m[i] > last.peak) { last.peak = m[i]; last.i = i; } continue; }
-      flips.push({ i: i, a: a, b: b, peak: m[i] });
+      if (last && (a <= last.b + 1 || (ts[i] - ts[last.i] <= join && Math.min(fm[i], last.peak) < Math.max(fm[i], last.peak) * 0.7))) { last.a = Math.min(last.a, a); last.b = Math.max(last.b, b); if (fm[i] > last.peak) { last.peak = fm[i]; last.i = i; } continue; }
+      flips.push({ i: i, a: a, b: b, peak: fm[i] });
     }
     // m[k] はコマ k-1 と k の間の動き。m[a..b] が大きい → 動いている途中のコマは a 〜 b-1（a-1 と b は止まっている側）
     flips.forEach(function (f) { for (k = f.a; k < f.b; k++) busy[k] = 1; f.t = ts[f.i]; f.t0 = ts[f.a]; f.t1 = ts[Math.max(f.a, f.b - 1)]; });
     out.flips = flips;
     var need = Math.max(2, Math.round(0.2 / step) + 1);   // 落ち着いている所が 0.2秒ぶん（コマ数）
+    var sh = opt.shift;
+    /** 区間の中で動きの小さい3割のコマのうち一番鮮明なもの（動き：前後の差の大きい方。めくりのすぐ隣は大きく出る） */
+    function bestOf(idx) {
+      if (idx.length < need) return -1;
+      var mv = idx.map(function (k2) { var x = k2 > 0 ? m[k2] : Infinity, y = k2 + 1 < n ? m[k2 + 1] : Infinity; return Math.min(Math.max(isFinite(x) ? x : y, isFinite(y) ? y : x), 1e9); });
+      var cut = quantile(mv, 0.3), best = -1;
+      idx.forEach(function (k2, j) { if (mv[j] <= cut && (best < 0 || sharp[k2] > sharp[best])) best = k2; });
+      return best;
+    }
+    /** 区間を1〜2つに分ける：カメラを左右（上下）に動かした所 → そこで2つ。見えなくても長い区間 → 前半・後半。ほかは1つ */
+    function splitSeg(idx, seg) {
+      seg.why = '1枚';
+      if (sh) {
+        var axis = null, best = 0;
+        ['x', 'y'].forEach(function (ax) {
+          var c = 0, lo2 = 0, hi2 = 0, arr = sh[ax];
+          for (var j = 1; j < idx.length; j++) { c += arr[idx[j]]; lo2 = Math.min(lo2, c); hi2 = Math.max(hi2, c); }
+          var frac = (hi2 - lo2) / (ax === 'x' ? sh.w : sh.h);
+          if (frac > best) { best = frac; axis = ax; }
+        });
+        seg.pan = Math.round(best * 100);
+        if (best >= PAN_FRAC) {
+          var cum = [0], arr2 = sh[axis];
+          for (var j2 = 1; j2 < idx.length; j2++) cum.push(cum[j2 - 1] + arr2[idx[j2]]);
+          var c0 = cum[0], c1 = cum[cum.length - 1], range = Math.max.apply(null, cum) - Math.min.apply(null, cum);
+          var A = [], B = [];
+          idx.forEach(function (k2, j) {
+            if (Math.abs(cum[j] - c0) < range * 0.25 && !B.length) A.push(k2);       // 動かす前（はじめの位置の近く）
+            else if (Math.abs(cum[j] - c1) < range * 0.25) B.push(k2);               // 動かした後（終わりの位置の近く）
+          });
+          if (A.length >= need && B.length >= need) { seg.why = 'パン'; seg.split = ts[B[0]]; return [A, B]; }
+        }
+      }
+      if ((ts[idx[idx.length - 1]] - ts[idx[0]]) >= SPLIT_LONG - 1e-6) {
+        var q4 = Math.ceil(idx.length * 0.4);   // 前の4割・後ろの4割から（真ん中は動かしている途中かもしれない）
+        seg.why = '半分'; seg.split = ts[idx[Math.floor(idx.length / 2)]];
+        return [idx.slice(0, q4), idx.slice(idx.length - q4)];
+      }
+      return [idx];
+    }
     var segStart = 0;
     for (i = 0; i <= n; i++) {
       if (i < n && !busy[i]) continue;
@@ -93,13 +141,13 @@
         out.segs.push(seg);
         if (idx.length < need) { seg.kind = 'short'; }
         else {
-          // 動き：前後の差の大きい方（めくりのすぐ隣のコマは大きく出る）
-          var mv = idx.map(function (k2) { var x = k2 > 0 ? m[k2] : Infinity, y = k2 + 1 < n ? m[k2 + 1] : Infinity; return Math.min(Math.max(isFinite(x) ? x : y, isFinite(y) ? y : x), 1e9); });
-          var cut = quantile(mv, 0.3), best = -1;
-          idx.forEach(function (k2, j) { if (mv[j] <= cut && (best < 0 || sharp[k2] > sharp[best])) best = k2; });
-          seg.t = ts[best]; seg.sharp = sharp[best];
-          if (sharp[best] < minSharp) seg.kind = 'flat';
-          else { seg.kind = 'page'; out.pages.push({ t: ts[best], sharp: sharp[best], i: best }); }
+          var parts = splitSeg(idx, seg), picks = [];
+          parts.forEach(function (part) { var b = bestOf(part); if (b >= 0 && sharp[b] >= minSharp) picks.push(b); });
+          // 前半・後半の2枚が近すぎる（0.8秒未満）なら同じ絵なので、鮮明な方の1枚に
+          if (seg.why === '半分' && picks.length === 2 && ts[picks[1]] - ts[picks[0]] < 0.8 - 1e-6) { picks = [sharp[picks[1]] > sharp[picks[0]] ? picks[1] : picks[0]]; seg.why = '1枚'; delete seg.split; }
+          var got = picks.length;
+          picks.forEach(function (b) { out.pages.push({ t: ts[b], sharp: sharp[b], i: b, why: seg.why }); });
+          seg.kind = got ? 'page' : 'flat'; seg.n = got;
         }
       }
       segStart = i + 1;
@@ -108,10 +156,51 @@
     out.pages = out.pages.slice(0, max);
     return out;
   }
-  /** samples: [{t, thumb, sharp}] → segmentPages の結果に m を足したもの */
+  /** 縮小グレー2枚の平行移動（列・行の平均の並びを一番よく重なるようにずらす）→ {x, y}（b は a から右へ x・下へ y ずれた） */
+  function shiftOf(a, b, w, h) {
+    function prof(g, cols) {
+      var n = cols ? w : h, p = new Float64Array(n), s = 0, i, x, y;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) p[cols ? x : y] += g[y * w + x];
+      for (i = 0; i < n; i++) { p[i] /= cols ? h : w; s += p[i]; }
+      s /= n; for (i = 0; i < n; i++) p[i] -= s;
+      return p;
+    }
+    function best(pa, pb) {
+      var n = pa.length, S = Math.max(1, Math.round(n * 0.15)), bd = 0, bc = Infinity;
+      for (var d = -S; d <= S; d++) {
+        var c = 0, cnt = 0;
+        for (var i = Math.max(0, -d); i < Math.min(n, n - d); i++) { c += Math.abs(pa[i] - pb[i + d]); cnt++; }
+        c /= cnt; if (c < bc - 1e-9 || (Math.abs(c - bc) < 1e-9 && Math.abs(d) < Math.abs(bd))) { bc = c; bd = d; }
+      }
+      return bd + 0;   // pb[i+d]≈pa[i] → 中身は d だけ動いた（+0 で -0 を 0 に）
+    }
+    return { x: best(prof(a, true), prof(b, true)), y: best(prof(a, false), prof(b, false)) };
+  }
+  /** b を (-dx, -dy) ずらして a と重ねたときの平均の差（重なる所だけ） */
+  function shiftedDiff(a, b, w, h, dx, dy) {
+    var s = 0, n = 0;
+    for (var y = Math.max(0, -dy); y < Math.min(h, h - dy); y++) {
+      var ia = y * w, ib = (y + dy) * w + dx;
+      for (var x = Math.max(0, -dx); x < Math.min(w, w - dx); x++) { s += Math.abs(a[ia + x] - b[ib + x]); n++; }
+    }
+    return n ? s / n : Infinity;
+  }
+  /** samples: [{t, thumb, w?, h?, sharp}] → segmentPages の結果に m を足したもの（w・h があれば左右・上下のずれも見る） */
   function pickPages(samples, opt) {
     var m = [Infinity];
     for (var i = 1; i < samples.length; i++) m.push(meanDiff(samples[i].thumb, samples[i - 1].thumb));
+    opt = opt || {};
+    var s0 = samples[0];
+    if (s0 && s0.w && s0.h && !opt.shift) {
+      var sx = [0], sy = [0], mr = [Infinity];
+      for (i = 1; i < samples.length; i++) {
+        var d = shiftOf(samples[i - 1].thumb, samples[i].thumb, s0.w, s0.h);
+        sx.push(d.x); sy.push(d.y);
+        mr.push(shiftedDiff(samples[i - 1].thumb, samples[i].thumb, s0.w, s0.h, d.x, d.y));
+      }
+      // めくりは「ずらしても重ならない差」で見る（カメラを左右に動かした・手が流れただけなら小さい）
+      opt = Object.assign({}, opt, { shift: { x: sx, y: sy, w: s0.w, h: s0.h }, flipDiff: mr });
+    }
     var r = segmentPages(m, samples.map(function (x) { return x.t; }), samples.map(function (x) { return x.sharp; }), opt);
     r.m = m;
     return r;
@@ -202,7 +291,7 @@
     });
     return { pages: pages.slice(0, MAX_PAGES), dropped: Math.max(0, pages.length - MAX_PAGES) };
   }
-  var TbFrames = { STEP: STEP, pickPagesV43: pickPagesV43, pickPagesV44: pickPagesV44, segmentPages: segmentPages, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
+  var TbFrames = { STEP: STEP, shiftOf: shiftOf, pickPagesV43: pickPagesV43, pickPagesV44: pickPagesV44, segmentPages: segmentPages, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages };
   if (typeof module !== 'undefined' && module.exports) module.exports = TbFrames;
   root.TbFrames = TbFrames;
 })(typeof window !== 'undefined' ? window : this);
@@ -421,14 +510,18 @@
     L.push('差分: 最小 ' + r1(qt(0)) + ' / 25% ' + r1(qt(0.25)) + ' / 中央 ' + r1(qt(0.5)) + ' / 75% ' + r1(qt(0.75)) + ' / 90% ' + r1(qt(0.9)) + ' / 最大 ' + r1(qt(1)));
     L.push('しきい値: 静か ' + r1(r.base) + ' / 動き ' + r1(r.act) + ' / めくり ' + r1(r.thr));
     L.push('ページ数: 今 ' + r.pages.length + ' / v44 ' + r44.pages.length + ' / v43 ' + r43.pages.length);
-    L.push('ページ: ' + r.pages.map(tt).join(' '));
+    L.push('ページ: ' + r.pages.map(function (p) { return r1(p.t) + (p.why && p.why !== '1枚' ? (p.why === 'パン' ? 'パ' : '半') : ''); }).join(' '));
     L.push('めくり ' + r.flips.length + ': ' + r.flips.map(function (f) { return r1(f.t) + '(' + r1(f.t0) + '-' + r1(f.t1) + ' 山' + Math.round(f.peak) + ')'; }).join(' '));
+    L.push('区間 ' + r.segs.length + '（ずれ＝区間の中で横・縦に動いた幅の%）: ' + r.segs.map(function (x) { return r1(x.t0) + '-' + r1(x.t1) + ' ' + (x.why || x.kind) + (x.pan != null ? ' ずれ' + x.pan + '%' : '') + (x.split != null ? ' 分' + r1(x.split) : ''); }).join(' / '));
     var ng = r.segs.filter(function (x) { return x.kind !== 'page'; });
     L.push('ページにしなかった間 ' + ng.length + ': ' + ng.map(function (x) { return r1(x.t0) + '-' + r1(x.t1) + (x.kind === 'flat' ? '平ら' : '短い'); }).join(' '));
     L.push('v44 ページ: ' + r44.pages.map(tt).join(' '));
     L.push('v43 ページ: ' + r43.pages.map(tt).join(' '));
     L.push('差分（' + r1(r.step) + '秒ごと・整数。最初は0秒→次）:');
     L.push(r.m.slice(1).map(function (x) { return Math.round(x); }).join(' '));
+    if (r.pans && r.pans.length) L.push('めくりにしなかった山（ずらせば重なる＝カメラを動かした）: ' + r.pans.map(function (x) { return r1(x.t) + '(山' + Math.round(x.peak) + '→' + Math.round(x.rest) + ')'; }).join(' '));
+    if (r.fm) { L.push('ずらして重ねた差:'); L.push(r.fm.slice(1).map(function (x) { return Math.round(x); }).join(' ')); }
+    if (r.shift) { L.push('横のずれ（px/' + r.shift.w + '）:'); L.push(r.shift.x.slice(1).join(' ')); L.push('縦のずれ（px/' + r.shift.h + '）:'); L.push(r.shift.y.slice(1).join(' ')); }
     return { r: r, r43: r43, r44: r44, samples: ts, text: L.join('\n'), head: 'ページ数 今：' + r.pages.length + '　v44：' + r44.pages.length + '　v43：' + r43.pages.length + '　（めくり ' + r.flips.length + '回）' };
   }
   function renderDbg(d) {
@@ -459,7 +552,13 @@
     c.fillStyle = 'rgba(208,49,45,0.10)';   // めくりの動いている範囲
     r.flips.forEach(function (f) { c.fillRect(X(f.t0), padT, Math.max(2, X(f.t1) - X(f.t0)), ph); });
     c.strokeStyle = '#5b6b80'; c.lineWidth = 1; c.beginPath();
-    for (var i = 1; i < r.m.length; i++) { var x = X(ts[i]), y = Y(r.m[i]); if (i === 1) c.moveTo(x, y); else c.lineTo(x, y); }
+    if (r.fm) {   // ずらして重ねた差（薄い線）
+      c.strokeStyle = 'rgba(47,111,219,0.45)'; c.beginPath();
+      for (var j = 1; j < r.fm.length; j++) { var xx = X(ts[j]), yy = Y(r.fm[j]); if (j === 1) c.moveTo(xx, yy); else c.lineTo(xx, yy); }
+      c.stroke();
+    }
+    var gm = r.m;
+    for (var i = 1; i < gm.length; i++) { var x = X(ts[i]), y = Y(gm[i]); if (i === 1) c.moveTo(x, y); else c.lineTo(x, y); }
     c.stroke();
     hline(r.base, '#8e8e93', [2, 3]); hline(r.act, '#e08a00', []); hline(r.thr, '#d0312d', [5, 3]);
     function tri(t, col, up) {
@@ -467,6 +566,9 @@
       if (up) { c.moveTo(x, y); c.lineTo(x - 4, y + 7); c.lineTo(x + 4, y + 7); } else { c.moveTo(x, y); c.lineTo(x - 4, y - 7); c.lineTo(x + 4, y - 7); }
       c.fill();
     }
+    c.strokeStyle = '#1e9e4a'; c.setLineDash([2, 2]);   // 区間を2つに分けた所
+    r.segs.forEach(function (x) { if (x.split != null) { c.beginPath(); c.moveTo(X(x.split), padT); c.lineTo(X(x.split), padT + ph); c.stroke(); } });
+    c.setLineDash([]);
     r.pages.forEach(function (p) { tri(p.t, '#1e9e4a', true); });
     d.r43.pages.forEach(function (p) { tri(p.t, '#2f6fdb', false); });
   }
@@ -515,7 +617,7 @@
         return seekR(t).then(function () {
           var th = draw(v, THUMB, small), sh = draw(v, SHARP_SIDE, mid), g = grayOf(th);
           if (i === 0) { var s = 0; for (var k = 0; k < g.length; k++) s += g[k]; diag.bright = Math.round(s / g.length); }
-          samples.push({ t: t, thumb: g, sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
+          samples.push({ t: t, thumb: g, w: th.width, h: th.height, sharp: F.lapVar(grayOf(sh), sh.width, sh.height) });
           i++;
           if (i % 10 === 0 || i === n) {
             $('tbBar').style.width = Math.round(i / n * 90) + '%';
