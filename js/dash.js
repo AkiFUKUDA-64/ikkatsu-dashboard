@@ -1275,6 +1275,7 @@ function shortDate(s) {
 
 function loadSweep(force) {
   if (window.SweepPosts) SweepPosts.load();   // 投稿予定（js/sweepposts.js）
+  if (window.SweepEntries) SweepEntries.load();   // 応募状況（js/sweepentries.js）
   var sum = document.getElementById('swSummary');
   setMsg(sum, 'muted', '読み込み中…');
   RUN.withForce(force === true)
@@ -1403,30 +1404,7 @@ function renderSweep(r) {
   document.getElementById('swSendAll').disabled = live.length === 0;
   updateSweepButtons();
 
-  var ent = r.entries, ec = document.getElementById('swEntryCount'), el = document.getElementById('swEntries');
-  ec.textContent = ent.length + '件';
-  ec.classList.toggle('zero', ent.length === 0);
-  el.className = ent.length ? '' : 'muted';
-  el.innerHTML = ent.map(function (e) {
-    var badge = e.pending ? '<span class="badge pending">反映待ち</span>'
-                          : '<span class="badge">' + esc(SW_STATUS[e.status] || e.status || '−') + '</span>';
-    var meta = [];
-    if (e.prize) meta.push(esc(e.prize));
-    meta.push('締切 ' + esc(e.deadline ? shortDate(e.deadline) : '不明') + ' ・ 応募 ' + esc(e.appliedOn ? shortDate(e.appliedOn) : '−'));
-    if (e.announceText) meta.push('発表：' + esc(e.announceText) + (e.announceDate ? '（' + esc(shortDate(e.announceDate)) + ' まで）' : ''));
-    else if (e.announceDate) meta.push('発表：' + esc(shortDate(e.announceDate)) + ' まで');
-    if (e.operator) meta.push(esc(e.operator));
-    if (e.note) meta.push(esc(e.note));
-    return '<div class="entry"><div class="top"><span class="cn">' + esc(e.name) + '</span>' + badge + '</div>' +
-      '<div class="cs">' + meta.join('<br>') + '</div></div>';
-  }).join('') || '応募中のものはありません';
-  var foot = [];
-  if (r.entriesHidden) {
-    foot.push('発表期間が過ぎた ' + r.entriesHidden + '件' +
-      (r.announceAvgDays !== null && r.announceAvgDays !== undefined ? '（発表終了日がないものは 締切＋' + r.announceAvgDays + '日 で判断）' : ''));
-  }
-  if (r.entriesHiddenPending) foot.push('締切を過ぎた応募待ち ' + r.entriesHiddenPending + '件');
-  if (foot.length) el.innerHTML += '<div class="gfoot" style="margin-top:8px">' + foot.join('、') + 'は表示していません</div>';
+  // 応募中（旧 sweep.entries）の表示は v41 でやめた。応募状況は js/sweepentries.js（sw_list）
 }
 
 function checkedCands() {

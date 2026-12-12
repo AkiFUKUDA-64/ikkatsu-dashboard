@@ -548,3 +548,27 @@ html.stale header::after {
 .tb-job .badge.done { background: #e6f6ea; color: #1d7a35; }
 .tb-job .badge.err { background: #fde8e8; color: #b3261e; }
 .tb-checked { font-size: 12px; margin-top: 8px; }
+/* v41 懸賞の応募状況 */
+.se-x { margin: 4px 0 12px; }
+.se-xtop { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+.se-xtop b { font-size: 20px; }
+.se-bar { position: relative; height: 10px; background: #e5e5ea; border-radius: 5px; margin-top: 6px; }
+.se-bar div { height: 100%; border-radius: 5px; background: #ff9500; }
+.se-bar div.ok { background: #34c759; }
+.se-bar i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #8e8e93; }
+.se-card { padding: 10px 0; border-bottom: 1px solid #eee; }
+.se-card .top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.se-card .cn { font-weight: 600; }
+.se-card .cs { font-size: 14px; color: #3a3a3c; margin-top: 4px; line-height: 1.6; }
+.se-card.won { background: #fff8e1; border: 2px solid #ffb300; border-radius: 12px; padding: 10px 12px; margin: 6px 0; }
+.se-st.won { background: #ff9500; color: #fff; font-weight: 700; }
+.se-st.lost { background: #e8e8ed; color: #6e6e73; }
+.se-plat { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 700; background: #eef2f7; color: #3a4a60; }
+.se-plat.x { background: #1d1d1f; color: #fff; }
+.se-prize { font-weight: 600; }
+.se-act { display: flex; gap: 12px; align-items: center; margin-top: 6px; font-size: 14px; }
+.se-act a { color: #0071e3; text-decoration: none; }
+.se-wonhead { color: #b26a00; }
+.se-recent { margin-top: 10px; }
+.se-recent summary { cursor: pointer; font-size: 14px; color: #6e6e73; }
+.se-foot { margin-top: 10px; font-size: 12px; }

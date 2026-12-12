@@ -73,6 +73,7 @@
       if (inbox.aiMaybe) rows.push({ kind: 'ai', tab: 'maybe', label: 'AI活用 導入済みかも ' + inbox.aiMaybe + '件' });
       var posts = (inbox.swipe || []).filter(function (x) { return x.kind === 'post' && !sentAll()[x.key]; }).length;
       if (posts) rows.push({ kind: 'post', label: '投稿予定 ' + posts + '件' });
+      (inbox.sweepWon || []).forEach(function (w) { rows.push({ kind: 'won', label: '懸賞に当選：' + w.name + (w.prize ? '（' + w.prize + '）' : '') }); });
       inbox.rules.forEach(function (r) {
         if (sentAll()[r.key]) return;
         rows.push({ kind: 'rule', key: r.key, label: 'ルール変更の提案：' + r.tabName + (r.row ? ' ' + r.row + '行目' : ' に行を足す') + '（' + (r.source || '提案元不明') + '）' });
@@ -104,6 +105,7 @@
         else if (r.kind === 'ai') openAi(r.tab);
         else if (r.kind === 'rule') openDeck(r.key);
         else if (r.kind === 'post' && window.Jump) Jump.go({ project: 'sweep_post', label: r.label });
+        else if (r.kind === 'won' && window.Jump) Jump.go({ project: 'sweep_won', label: r.label });
       };
     });
     body.querySelectorAll('[data-unmark]').forEach(function (b) {
