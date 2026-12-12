@@ -481,3 +481,11 @@ html.stale header::after {
 /* v35：会議の問いの分け方 */
 .mt-split { font-size: 13px; margin: 12px 0 -4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ait-why{margin-top:4px;font-size:13px;color:#8a5a00}
+/* v36 会議の判断フォーム */
+.mt-warn{display:inline-block;margin:2px 0 8px;padding:3px 10px;border:1px solid #d97706;border-radius:999px;background:#fff7e6;color:#8a4b00;font-size:13px;font-weight:700;cursor:pointer}
+.mt-raw{margin:0 0 10px;padding:10px;border-radius:10px;background:#fff7e6;font-size:13px;line-height:1.6}
+.mt-raw pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.mt-reco{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;background:#e7f5ec;color:#16723a;font-size:12px;font-weight:700;vertical-align:1px}
+.mt-added{display:block;font-size:12px}
+.mt-other{margin:4px 0 8px 30px}
+.mt-other textarea{min-height:70px}

@@ -1018,6 +1018,14 @@ document.getElementById('meetReload').onclick = function () { loadMeetings(true)
 // 問いの分け方（v35〜）：API が①②・(1)(2)・1. 2.・問1・Q1・改行・「/」で分けた問いを別々の欄に。
 // 分けたときは上に「問いを◯個に分けました」と出し、「1つにまとめる」で元の1つの文・1欄に戻せる（この表示の間だけ）
 var meetMerged = {};
+// 判断フォーム（v36〜）：おすすめの案に印、「読み取り注意」、いつも最後に「その他（自由に書く）」「どれも選ばない（再会議）」。問いの欄は空欄でよい（おまかせ）
+var MEET_OTHER = 'その他', MEET_NONE = '再会議', MEET_OTHER_MAX = 500, MEET_BLANK_HINT = '空欄ならおまかせ（おすすめどおり）';
+function meetChoiceLabel(m, v) {
+  if (v === MEET_OTHER) return 'その他（自由に書く）';
+  if (v === MEET_NONE) return 'どれも選ばない（再会議）';
+  var o = m.options.filter(function (x) { return x.key === v; })[0];
+  return v + (o && o.text ? '（' + o.text + '）' : '');
+}
 function meetQs(m) { return (m.questionsSplit && meetMerged[m.num]) ? [m.questionsRaw] : (m.questions || []); }
 
 function meetCardHtml(m) {
@@ -1028,14 +1036,25 @@ function meetCardHtml(m) {
       '<div class="ok" style="font-size:14px">送信済み（' + esc(done.at) + '・案 ' + esc(done.choice) + '）。統合管理での処理が終わると一覧から消えます。</div></section>';
   }
   var h = '<section class="card" id="' + id + '"><h2>#' + esc(m.num) + ' ' + esc(m.title) + '</h2>';
+  if (m.parseWarning) {   // 結論の読み取りがずれたかも：押すと結論の元の文（無ければ議題ファイルを見る案内）
+    h += '<button type="button" class="mt-warn" id="' + id + '_warn" aria-expanded="false">読み取り注意</button>' +
+      '<div class="mt-raw hidden" id="' + id + '_raw"><div>' + esc(m.parseWarning) + '</div>' +
+      (m.conclusionRaw ? '<div class="muted">結論の元の文：</div><pre>' + esc(m.conclusionRaw) + '</pre>'
+                       : '<div class="muted">結論の元の文はありません。下の「議題ファイルを開く」で確かめてください</div>') + '</div>';
+  }
   if (m.summary) h += '<div class="mt-sum">' + esc(m.summary) + '</div>';
   if (m.recommendation) h += '<div class="reco"><b>おすすめ</b>　' + esc(m.recommendation) + '</div>';
   if (m.url) h += '<div style="margin-top:10px"><a class="link" href="' + esc(m.url) + '" target="_blank" rel="noopener">議題ファイルを開く</a></div>';
   h += '<label class="field">どの案にしますか？<span class="req">必須</span></label>' +
-    (m.options.map(function (o) {
+    m.options.map(function (o) {
       return '<label class="opt"><input type="radio" name="' + id + '_c" value="' + esc(o.key) + '">' +
-        '<span><b>' + esc(o.key) + '</b>　' + esc(o.text) + '</span></label>';
-    }).join('') || '<div class="muted" style="font-size:14px">案の一覧がありません</div>');
+        '<span><b>' + esc(o.key) + '</b>' + (o.key === m.recommendKey ? '<span class="mt-reco">おすすめ</span>' : '') + '　' + esc(o.text) +
+        (o.added ? '<span class="muted mt-added">（おすすめの文から足した案）</span>' : '') + '</span></label>';
+    }).join('') +
+    // いつも最後に：その他（自由に書く）・どれも選ばない（再会議）
+    '<label class="opt"><input type="radio" name="' + id + '_c" value="' + MEET_OTHER + '"><span><b>その他</b>　自由に書く</span></label>' +
+    '<div class="mt-other hidden" id="' + id + '_otherBox"><textarea id="' + id + '_other" maxlength="' + MEET_OTHER_MAX + '" placeholder="どうしたいかを書いてください（' + MEET_OTHER_MAX + '文字まで）"></textarea></div>' +
+    '<label class="opt"><input type="radio" name="' + id + '_c" value="' + MEET_NONE + '"><span><b>どれも選ばない</b>　再会議</span></label>';
   if (m.questionsSplit) {
     h += '<div class="mt-split muted">' + (meetMerged[m.num] ? '問いを1つにまとめています。' : '問いを' + m.questions.length + '個に分けました。') +
       '<button type="button" class="linkbtn" id="' + id + '_qmerge">' + (meetMerged[m.num] ? '問いごとに分ける' : '1つにまとめる') + '</button></div>';
@@ -1043,7 +1062,7 @@ function meetCardHtml(m) {
   var qs = meetQs(m);
   qs.forEach(function (q, i) {
     h += '<label class="field" for="' + id + '_q' + i + '">' + (qs.length > 1 ? circled(i) + ' ' : '') + esc(q) + '</label>' +
-      '<textarea id="' + id + '_q' + i + '"></textarea>';
+      '<textarea id="' + id + '_q' + i + '" placeholder="' + MEET_BLANK_HINT + '"></textarea>';
   });
   h += '<button class="btn" id="' + id + '_send">判断を送る</button>' +
     '<div class="muted" id="' + id + '_res" style="margin-top:10px;font-size:14px"></div></section>';
@@ -1054,12 +1073,25 @@ function bindMeetCard(m) {
   var id = 'mt' + m.num.replace(/\W/g, '');
   var card = document.getElementById(id), btn = document.getElementById(id + '_send'), out = document.getElementById(id + '_res');
   if (!btn) return;   // 送信済みのカード（フォームなし）
+  var otherBox = document.getElementById(id + '_otherBox'), otherTa = document.getElementById(id + '_other');
+  var syncOther = function () {
+    var sel = card.querySelector('input[name="' + id + '_c"]:checked');
+    otherBox.classList.toggle('hidden', !(sel && sel.value === MEET_OTHER));
+  };
+  card.querySelectorAll('input[name="' + id + '_c"]').forEach(function (r) {
+    r.addEventListener('change', function () { syncOther(); if (r.value === MEET_OTHER) otherTa.focus(); });
+  });
+  var wb = document.getElementById(id + '_warn');
+  if (wb) wb.onclick = function () {
+    var raw = document.getElementById(id + '_raw'), open = raw.classList.toggle('hidden') === false;
+    wb.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
   var mg = document.getElementById(id + '_qmerge');
   if (mg) mg.onclick = function () {
     // 書きかけの答えは、まとめるときは①②を付けて1欄に、分けるときは1つ目の欄に入れる。選んだ案はそのまま
     var prev = meetQs(m).map(function (q, i) { return document.getElementById(id + '_q' + i).value.trim(); });
     var toMerge = !meetMerged[m.num];
-    var keep = card.querySelector('input[name="' + id + '_c"]:checked');
+    var keep = card.querySelector('input[name="' + id + '_c"]:checked'), keepOther = otherTa.value;
     meetMerged[m.num] = toMerge;
     card.outerHTML = meetCardHtml(m);
     bindMeetCard(m);
@@ -1071,20 +1103,24 @@ function bindMeetCard(m) {
     if (keep) {
       document.querySelectorAll('#' + id + ' input[name="' + id + '_c"]').forEach(function (r) { if (r.value === keep.value) r.checked = true; });
     }
+    document.getElementById(id + '_other').value = keepOther;
+    document.getElementById(id + '_otherBox').classList.toggle('hidden', !(keep && keep.value === MEET_OTHER));
   };
   btn.onclick = function () {
     var sel = card.querySelector('input[name="' + id + '_c"]:checked');
     if (!sel) { setMsg(out, 'error', '案を選んでください'); return; }
+    var other = sel.value === MEET_OTHER ? otherTa.value.trim() : '';
+    if (sel.value === MEET_OTHER && !other) { setMsg(out, 'error', '「その他」を選んだときは、中身を書いてください'); otherTa.focus(); return; }
+    if (other.length > MEET_OTHER_MAX) { setMsg(out, 'error', '「その他」は' + MEET_OTHER_MAX + '文字までです'); return; }
     var qs = meetQs(m);
     var answers = qs.map(function (q, i) {
       return { q: q, a: document.getElementById(id + '_q' + i).value.trim() };
     });
     var blank = answers.filter(function (a) { return !a.a; }).length;
-    var opt = m.options.filter(function (o) { return o.key === sel.value; })[0];
-    var msg = '#' + m.num + ' ' + m.title + '\n\n選んだ案: ' + sel.value + (opt && opt.text ? '（' + opt.text + '）' : '') +
+    var msg = '#' + m.num + ' ' + m.title + '\n\n選んだ案: ' + meetChoiceLabel(m, sel.value) + (other ? '\n　→ ' + other : '') +
       (qs.length ? '\n\n質問への答え（' + (qs.length - blank) + '/' + qs.length + '件' +
-        (blank ? '・未記入 ' + blank + '件' : '') + '）\n' +
-        answers.map(function (x, i) { return circled(i) + ' ' + x.q + '\n　→ ' + (x.a || '（未記入）'); }).join('\n') : '') +
+        (blank ? '・空欄 ' + blank + '件はおまかせ（おすすめどおり）' : '') + '）\n' +
+        answers.map(function (x, i) { return circled(i) + ' ' + x.q + '\n　→ ' + (x.a || 'おまかせ（おすすめどおり）'); }).join('\n') : '') +
       '\n\nこの判断を送ります。よいですか？';
     // 押したらすぐ無効に（確認でやめたら戻す）。同じ番号を送っている途中・送信済みなら送らない
     if (MeetSent.inflight[m.num] || MeetSent.get(m.num)) return;
@@ -1112,7 +1148,7 @@ function bindMeetCard(m) {
           loadMeetings();   // 取り直し：決定済みなら一覧から消える。残っていても「送信済み」表示になる
         })
         .withFailureHandler(function (err) { fail('送信に失敗しました: ' + err.message); })
-        .submitMeetingDecide({ num: m.num, choice: sel.value, answers: answers });
+        .submitMeetingDecide({ num: m.num, choice: sel.value, answers: answers, other_text: other });
     }, restore);
   };
 }
