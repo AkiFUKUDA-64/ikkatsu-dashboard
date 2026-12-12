@@ -5,10 +5,10 @@
 //   ページの区切りは「めくり」＝大きな差が数コマ続く山（手前のページをつかむ小さな山も同じめくり。ずらせば重なる山＝カメラを動かしただけは除く）。しきい値は動画ごと（差の25%点＝手持ちの揺れが基準）。
 //   めくりとめくりの間（区間）から：カメラを左右（上下）に画面の2割以上動かしていれば、その前後から1枚ずつ（見開きを左右で撮る）。
 //   動きが見えなくても1.5秒以上の区間は前半・後半から1枚ずつ（少し多めに送り、受け取った側がページ番号で重複をまとめる）。ほかは1枚。
-//   各部分では、動きの小さい3割のコマのうち一番鮮明なもの。最大30枚。診断（動きのグラフ・数値）は端末の中だけ。
+//   各部分では、動きの小さい3割のコマのうち一番鮮明なもの。最大40枚。診断（動きのグラフ・数値）は端末の中だけ。
 //   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で1枚ずつ送る。
 (function (root) {
-  var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MIN_STILL = 0.2, MAX_PAGES = 30;
+  var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MIN_STILL = 0.2, MAX_PAGES = 40;
   var MOVE_MIN = 6, MOVE_MAX = 30, MOVE_FRAC = 0.4;   // 動きのしきい値（前のコマとの平均の差 0〜255）
   var FLIP_MOVE = 2, FLIP_P90 = 0.8;   // めくり：動きのしきい値の2倍と、大きな動きの1割上位の8割の、大きい方以上
   var MIN_SHARP = 15;
@@ -670,7 +670,7 @@
   function review() {
     step('tbReview');
     var n = kept().length;
-    $('tbRevHead').textContent = st.subject + '：' + st.pages.length + 'ページ見つかりました' + (st.dropped ? '（30枚を超えた ' + st.dropped + '枚は入れていません。分けて撮ってください）' : '');
+    $('tbRevHead').textContent = st.subject + '：' + st.pages.length + 'ページ見つかりました' + (st.dropped ? '（' + TbFrames.MAX_PAGES + '枚を超えた ' + st.dropped + '枚は入れていません。分けて撮ってください）' : '');
     showDiag(st.pages.length ? '' : st.diag || '');
     $('tbRevInfo').textContent = st.info ? '動画 ' + st.info : '';
     $('tbGrid').innerHTML = st.pages.length ? st.pages.map(function (p, i) {
@@ -770,6 +770,16 @@
           '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retry">もう一度読ませる</button>' +
           '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
       }).join('');
+      // ページ番号が抜けている：そのページ番号を指定して撮り直す（足す）
+      var miss = j.stage === '送信中' ? [] : (j.missing || []);
+      var missHtml = miss.slice(0, 10).map(function (pn) {
+        return '<div class="tb-fail" data-job="' + e(j.id) + '" data-page="' + e(pn) + '"><div><b>p.' + e(pn) + '</b> が抜けています' +
+          (j.failed ? '<span class="muted">（書き起こせなかった写真のページかもしれません）</span>' : '') + '</div>' +
+          '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retake">撮り直す（p.' + e(pn) + ' として足す）</button></div>' +
+          '<div class="tb-fail-msg muted"></div></div>';
+      }).join('') + (miss.length > 10 ? '<div class="muted">ほかにも ' + (miss.length - 10) + 'ページ抜けています（' + miss.slice(10).map(function (x) { return 'p.' + e(x); }).join('・') + '）</div>' : '');
+      var dups = (j.dups || []).length ? '<div class="muted">同じページ番号が2枚以上：' + j.dups.map(function (x) { return 'p.' + e(x); }).join('・') + '（よく読めている方を使いました）</div>' : '';
+      fails += missHtml + dups;
       return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
         '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails + '</div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
@@ -839,6 +849,7 @@
     var b = ev.target.closest && ev.target.closest('.tb-fail button');
     if (!b) return;
     var row = b.closest('.tb-fail'), jobId = row.dataset.job, n = Number(row.dataset.n);
+    if (row.dataset.page) { retakePage({ jobId: jobId, pageNumber: row.dataset.page }, row); return; }   // 抜けたページを足す
     if (b.dataset.act === 'retake') { retakePage({ jobId: jobId, n: n }, row); return; }
     rowBusy(row, true); rowMsg(row, '頼んでいます…');
     api('tb_retry', { jobId: jobId, n: n }).then(function (r) {
