@@ -489,3 +489,32 @@ html.stale header::after {
 .mt-added{display:block;font-size:12px}
 .mt-other{margin:4px 0 8px 30px}
 .mt-other textarea{min-height:70px}
+/* v38 懸賞の投稿予定・レポートの添付 */
+.sp-note{font-size:13px;margin-bottom:8px}
+.sp-card{border:1px solid #e5e5ea;border-radius:12px;padding:10px 12px;margin:8px 0;background:#fff}
+.sp-card.done{background:#fafafa}
+.sp-top{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin-bottom:6px}
+.sp-kind{padding:1px 8px;border-radius:999px;background:#e8f0fe;color:#1a4fb5;font-weight:700}
+.sp-camp{padding:1px 8px;border-radius:999px;background:#fff1e0;color:#8a4b00}
+.sp-text{width:100%;min-height:96px;font-size:15px;line-height:1.6}
+.sp-body{white-space:pre-wrap;word-break:break-word;font-size:14px;margin:4px 0}
+.sp-count{text-align:right;font-size:12px;color:#6e6e73}
+.sp-count.over{color:#d70015;font-weight:700}
+.sp-btns{display:flex;gap:8px;margin-top:6px}
+.sp-wait{margin-top:6px;font-size:14px;display:flex;align-items:center;gap:8px}
+.sp-hist summary{cursor:pointer;margin-top:10px;font-size:14px}
+.ib-post{white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.7;margin:8px 0;padding:10px;border-radius:10px;background:#f5f5f7}
+.att-note{font-size:12px;margin-top:4px}
+.att-list{margin-top:8px}
+.att-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #eee}
+.att-row img,.att-ico{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none}
+.att-ico{display:flex;align-items:center;justify-content:center;background:#eef2f7;color:#3a4a60;font-size:11px;font-weight:700}
+.att-meta{flex:1;min-width:0;font-size:13px}
+.att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att-row select{width:auto;flex:none;font-size:16px;padding:6px 8px}
+.att-row button{border:none;background:#eee;border-radius:50%;width:28px;height:28px;font-size:16px;cursor:pointer}
+.att-err{font-size:13px;margin-top:6px}
+.att-saved{margin:6px 0;padding-left:0;list-style:none;font-size:13px}
+.att-saved li{padding:3px 0}
+.att-kind{display:inline-block;margin-right:6px;padding:0 7px;border-radius:999px;background:#eef2f7;font-size:12px}
+.att-none{font-size:13px;margin:4px 0}

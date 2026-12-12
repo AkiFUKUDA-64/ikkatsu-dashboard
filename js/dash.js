@@ -724,41 +724,63 @@ document.getElementById('confirmBox').onclick = function (e) { if (e.target === 
 function setMsg(el, cls, text) { el.className = cls; el.textContent = text; }
 function circled(i) { return i < 20 ? String.fromCharCode(0x2460 + i) : '(' + (i + 1) + ')'; }
 
-// ---- 画像の貼り付け欄（Ctrl+V とファイル選択、複数、×で取り消し） ----
-// 中身は pickers[pid] に持つので、一覧を描き直しても貼った画像は消えない
+// ---- レポートの添付欄（v38〜）：写真・PDF・Word・Excel・CSV を選ぶ／撮る／Ctrl+V で画像を貼る。1つずつ種類（課題文・実験データ・資料・その他）を付ける ----
+// 中身は pickers[pid] に持つので、一覧を描き直しても選んだファイルは消えない。送る前なら×で外せる
+// 1ファイル10MBまで・1課題5個まで（API でも確かめる）。保存は1ファイルずつ report_attach（同じフォルダの「添付一覧.json」に載る）
 var pickers = {};
+var ATT_KINDS = ['課題文', '実験データ', '資料', 'その他'], ATT_MAX_BYTES = 10 * 1024 * 1024, ATT_MAX_FILES = 5;
+var ATT_ACCEPT = '.pdf,.jpg,.jpeg,.png,.heic,.heif,.docx,.xlsx,.csv,image/*,application/pdf';
+var ATT_EXT = /\.(pdf|jpe?g|png|heic|heif|docx|xlsx|csv)$/i;
 function pickerId(key) {
   var h = 0; key = String(key);
   for (var i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
   return 'pk' + (h >>> 0).toString(36);
 }
+function attSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB'; }
 function pickerHtml(pid) {
-  if (!pickers[pid]) pickers[pid] = { files: [] };
+  if (!pickers[pid]) pickers[pid] = { files: [], have: 0 };
   return '<div class="paste" contenteditable="true" id="' + pid + '_zone">ここをタップ／クリックして Ctrl+V で画像を貼り付け</div>' +
-    '<label class="filepick">＋ ファイルから選ぶ<input type="file" accept="image/*" multiple id="' + pid + '_file"></label>' +
-    '<div class="thumbs" id="' + pid + '_thumbs"></div>';
+    '<label class="filepick">＋ ファイルを選ぶ<input type="file" accept="' + ATT_ACCEPT + '" multiple id="' + pid + '_file"></label>　' +
+    '<label class="filepick">＋ 写真を撮る<input type="file" accept="image/*" capture="environment" id="' + pid + '_cam"></label>' +
+    '<div class="muted att-note">課題文・実験データ・資料の写真やファイル（PDF・画像・Word・Excel・CSV、1つ10MBまで・1課題' + ATT_MAX_FILES + '個まで）</div>' +
+    '<div class="att-list" id="' + pid + '_thumbs"></div><div class="error att-err hidden" id="' + pid + '_err"></div>';
 }
+function pickerErr(pid, text) { var el = document.getElementById(pid + '_err'); if (el) { el.textContent = text || ''; el.classList.toggle('hidden', !text); } }
 function pickerAdd(pid, fileList) {
-  Array.prototype.forEach.call(fileList, function (f) {
-    if (!/^image\//.test(f.type)) return;
+  var pk = pickers[pid], errs = [];
+  Array.prototype.forEach.call(fileList, function (f, k) {
+    var name = f.name || ('貼り付け_' + (pk.files.length + k + 1) + '.' + ((f.type || '').split('/')[1] || 'png'));
+    if (!ATT_EXT.test(name) && !/^image\/(jpeg|png|heic|heif)$/.test(f.type)) { errs.push(name + '：受け付けない種類です'); return; }
+    if (f.size > ATT_MAX_BYTES) { errs.push(name + '：10MBを超えています（' + attSize(f.size) + '）'); return; }
+    if (pk.have + pk.files.length >= ATT_MAX_FILES) { errs.push(name + '：1課題' + ATT_MAX_FILES + '個までです'); return; }
+    var item = { name: name, mime: f.type || '', size: f.size, kind: /^image\//.test(f.type) ? '資料' : '課題文', dataUrl: '' };
+    pk.files.push(item);
     var rd = new FileReader();
-    rd.onload = function () { pickers[pid].files.push({ mime: f.type, dataUrl: rd.result }); pickerDraw(pid); };
+    rd.onload = function () { item.dataUrl = rd.result; pickerDraw(pid); };
     rd.readAsDataURL(f);
   });
+  pickerErr(pid, errs.join(' / '));
+  pickerDraw(pid);
 }
 function pickerDraw(pid) {
   var box = document.getElementById(pid + '_thumbs');
   if (!box) return;
   box.innerHTML = pickers[pid].files.map(function (f, i) {
-    return '<div class="thumb"><img src="' + f.dataUrl + '" alt=""><button type="button" data-i="' + i + '" aria-label="取り消し">×</button></div>';
+    var img = /^image\/(png|jpeg|gif|webp)$/.test(f.mime) && f.dataUrl ? '<img src="' + f.dataUrl + '" alt="">' : '<span class="att-ico">' + esc((f.name.match(/\.([A-Za-z0-9]+)$/) || ['', '?'])[1].toUpperCase()) + '</span>';
+    return '<div class="att-row">' + img + '<div class="att-meta"><div class="att-name">' + esc(f.name) + '</div><div class="muted">' + attSize(f.size) + (f.dataUrl ? '' : '・読み込み中…') + '</div></div>' +
+      '<select data-i="' + i + '" aria-label="種類">' + ATT_KINDS.map(function (k) { return '<option' + (k === f.kind ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select>' +
+      '<button type="button" data-i="' + i + '" aria-label="外す">×</button></div>';
   }).join('');
   box.querySelectorAll('button').forEach(function (b) {
-    b.onclick = function () { pickers[pid].files.splice(+b.dataset.i, 1); pickerDraw(pid); };
+    b.onclick = function () { pickers[pid].files.splice(+b.dataset.i, 1); pickerErr(pid, ''); pickerDraw(pid); };
+  });
+  box.querySelectorAll('select').forEach(function (sel) {
+    sel.onchange = function () { pickers[pid].files[+sel.dataset.i].kind = sel.value; };
   });
   if (pickers[pid].onChange) pickers[pid].onChange();
 }
 function pickerBind(pid, onChange) {
-  var zone = document.getElementById(pid + '_zone'), input = document.getElementById(pid + '_file');
+  var zone = document.getElementById(pid + '_zone'), input = document.getElementById(pid + '_file'), cam = document.getElementById(pid + '_cam');
   pickers[pid].onChange = onChange || null;
   var placeholder = zone.textContent;
   zone.addEventListener('paste', function (e) {
@@ -774,25 +796,35 @@ function pickerBind(pid, onChange) {
   zone.addEventListener('input', function () { zone.textContent = placeholder; });
   zone.addEventListener('drop', function (e) { e.preventDefault(); pickerAdd(pid, e.dataTransfer.files); });
   input.onchange = function () { pickerAdd(pid, input.files); input.value = ''; };
+  cam.onchange = function () { pickerAdd(pid, cam.files); cam.value = ''; };
   pickerDraw(pid);
 }
-/** 貼った画像を1枚ずつ添付フォルダへ保存。done(保存数, エラー文の配列) */
+function pickerReady(pid) { return pickers[pid].files.every(function (f) { return f.dataUrl; }); }
+/** 選んだファイルを1つずつ添付フォルダへ保存。done(保存数, エラー文の配列, 保存後の一覧) */
 function pickerSave(pid, folderId, progress, done) {
-  var files = pickers[pid].files.slice(), okN = 0, errs = [], i = 0;
+  var files = pickers[pid].files.slice(), okN = 0, errs = [], i = 0, list = null;
   (function next() {
     if (i >= files.length) {
       pickers[pid].files = pickers[pid].files.filter(function (f) { return files.indexOf(f) < 0 || f.failed; });
       pickers[pid].files.forEach(function (f) { delete f.failed; });
+      if (list) pickers[pid].have = list.length;
       pickerDraw(pid);
-      done(okN, errs); return;
+      done(okN, errs, list); return;
     }
     var f = files[i++];
     progress(i, files.length);
-    RUN
-      .withSuccessHandler(function (r) { if (r.ok) okN++; else { f.failed = true; errs.push(r.error); } next(); })
-      .withFailureHandler(function (err) { f.failed = true; errs.push(err.message); next(); })
-      .saveReportImage({ folderId: folderId, data: f.dataUrl.split(',')[1], mimeType: f.mime, seq: i });
+    api('report_attach', { folderId: folderId, name: f.name, kind: f.kind, mime: f.mime, data: f.dataUrl.split(',')[1] }).then(function (r) {
+      if (r.ok) { okN++; list = r.files; } else { f.failed = true; errs.push(r.error); if (r.files) list = r.files; }
+      next();
+    }, function (err) { f.failed = true; errs.push(f.name + '：' + err.message); next(); });
   })();
+}
+/** 添付一覧（添付一覧.json）を表に */
+function attListHtml(files) {
+  if (!files || !files.length) return '<div class="muted att-none">まだ添付はありません</div>';
+  return '<ul class="att-saved">' + files.map(function (x) {
+    return '<li><span class="att-kind">' + esc(x.kind) + '</span>' + esc(x.name) + '<span class="muted">（' + attSize(Number(x.size) || 0) + '）</span></li>';
+  }).join('') + '</ul>';
 }
 
 // ---- 勉強：レポート ----
@@ -836,9 +868,10 @@ function renderReports(r) {
         '<button class="btn" id="' + id + '_ok">承認する</button>' +
         '<div class="muted" id="' + id + '_res" style="margin-top:10px;font-size:14px"></div>';
     }
-    h += '<div class="sec-label">画像を添付に追加</div>';
+    h += '<div class="sec-label">添付（課題文・実験データ・資料）</div>';
     if (p.attachFolderId) {
-      h += pickerHtml(pid) + '<button class="btn secondary" id="' + id + '_save" disabled>添付に保存</button>' +
+      h += '<div id="' + id + '_alist" class="muted att-none">添付を読み込み中…</div>' +
+        pickerHtml(pid) + '<button class="btn secondary" id="' + id + '_save" disabled>添付に保存</button>' +
         '<div class="muted" id="' + id + '_sres" style="margin-top:10px;font-size:14px"></div>';
     } else {
       h += '<div class="muted" style="font-size:14px">添付フォルダがまだありません</div>';
@@ -868,7 +901,7 @@ function renderReports(r) {
         }).join('') + '</div>' +
         '<label class="field" for="' + id + '_note">補足メモ（任意・200字まで）</label>' +
         '<textarea id="' + id + '_note" maxlength="200" placeholder="例：図3の結果に絞って">' + esc(sc.note) + '</textarea></div>';
-      h += '<div class="sec-label">開始と一緒に添付する画像（任意）</div>' + pickerHtml(pid) +
+      h += '<div class="sec-label">開始と一緒に添付するもの（任意）</div>' + pickerHtml(pid) +
         '<button class="btn" id="' + id + '_go">作成開始</button>' +
         '<div class="muted" id="' + id + '_res" style="margin-top:10px;font-size:14px;line-height:1.6"></div>';
     }
@@ -932,12 +965,24 @@ function bindReportCard(p) {
   }
   if (p.attachFolderId) {
     var sb = document.getElementById(id + '_save'), so = document.getElementById(id + '_sres');
-    pickerBind(pid, function () { sb.disabled = pickers[pid].files.length === 0; sb.textContent = '添付に保存' + (pickers[pid].files.length ? '（' + pickers[pid].files.length + '枚）' : ''); });
+    var al = document.getElementById(id + '_alist');
+    var showList = function (files) { al.className = ''; al.innerHTML = attListHtml(files); pickers[pid].have = files.length; };
+    api('report_attach_list', { folderId: p.attachFolderId }).then(function (r) {
+      if (r.ok) showList(r.files); else setMsg(al, 'error', r.error);
+    }, function (err) { setMsg(al, 'error', '添付の一覧を読めませんでした: ' + err.message); });
+    var syncBtn = function () {
+      var n = pickers[pid].files.length;
+      sb.disabled = n === 0 || !pickerReady(pid);
+      sb.textContent = '添付に保存' + (n ? '（' + n + '個）' : '');
+    };
+    pickerBind(pid, syncBtn);
     sb.onclick = function () {
       sb.disabled = true;
-      pickerSave(pid, p.attachFolderId, function (i, n) { setMsg(so, 'muted', '保存中… ' + i + '/' + n); }, function (okN, errs) {
-        if (errs.length) setMsg(so, 'error', okN + '枚を保存、' + errs.length + '枚は失敗: ' + errs.join(' / '));
-        else setMsg(so, 'ok', okN + '枚を添付フォルダに保存しました');
+      pickerSave(pid, p.attachFolderId, function (i, n) { setMsg(so, 'muted', '保存中… ' + i + '/' + n); }, function (okN, errs, files) {
+        if (files) showList(files);
+        if (errs.length) setMsg(so, 'error', okN + '個を保存、' + errs.length + '個は失敗: ' + errs.join(' / '));
+        else setMsg(so, 'ok', okN + '個を添付フォルダに保存しました');
+        syncBtn();
       });
     };
   }
@@ -961,13 +1006,14 @@ function bindStartRow(t, id, pid) {
   note.oninput = function () { sc.note = note.value.trim().slice(0, 200); scBtn.textContent = rsScopeBtnLabel(sc, true); };
   pickerBind(pid);
   btn.onclick = function () {
+    if (!pickerReady(pid)) { setMsg(out, 'muted', '添付を読み込み中です。少し待ってからもう一度'); return; }
     var n = pickers[pid].files.length;
     sc.note = note.value.trim().slice(0, 200);
     var req = { taskId: t.taskId, scope: sc.scope, note: sc.note };
     askConfirm(t.subject + '「' + t.assignName + '」のレポート作成を開始します。\n' +
       '書く範囲: ' + rsScopeText(sc) + '\n\n' +
       'Moodleから条件文と添付を取り込み、黒板ファイルと課題フォルダを作って、Claudeが初稿を書き始めます。' +
-      (n ? '\n貼った画像 ' + n + '枚は、開始後に課題の添付フォルダへ保存します。' : '') + '\n\nよいですか？', '作成開始', function () {
+      (n ? '\n添付 ' + n + '個（' + pickers[pid].files.map(function (f) { return f.kind + '：' + f.name; }).join('、') + '）は、開始後に課題の添付フォルダへ保存します。' : '') + '\n\nよいですか？', '作成開始', function () {
       btn.disabled = true;
       setMsg(out, 'muted', '開始しています…（Moodleからの取り込みに少しかかります）');
       RUN
@@ -982,10 +1028,10 @@ function bindStartRow(t, id, pid) {
           out.className = ''; out.innerHTML = h + '<div id="' + id + '_img"></div>';
           var img = document.getElementById(id + '_img');
           if (!pickers[pid].files.length) return;
-          if (!r.attachFolderId) { setMsg(img, 'error', '添付フォルダが分からないため、貼った画像は保存していません（進行中のレポートから保存できます）'); return; }
-          pickerSave(pid, r.attachFolderId, function (i, k) { setMsg(img, 'muted', '画像を保存中… ' + i + '/' + k); }, function (okN, errs) {
-            if (errs.length) setMsg(img, 'error', '画像 ' + okN + '枚を保存、' + errs.length + '枚は失敗: ' + errs.join(' / '));
-            else setMsg(img, 'ok', '画像 ' + okN + '枚を添付フォルダに保存しました');
+          if (!r.attachFolderId) { setMsg(img, 'error', '添付フォルダが分からないため、選んだ添付は保存していません（進行中のレポートから保存できます）'); return; }
+          pickerSave(pid, r.attachFolderId, function (i, k) { setMsg(img, 'muted', '添付を保存中… ' + i + '/' + k); }, function (okN, errs) {
+            if (errs.length) setMsg(img, 'error', '添付 ' + okN + '個を保存、' + errs.length + '個は失敗: ' + errs.join(' / ') + '（進行中のレポートから保存し直せます）');
+            else setMsg(img, 'ok', '添付 ' + okN + '個を添付フォルダに保存しました');
           });
         })
         .withFailureHandler(function (err) { btn.disabled = false; setMsg(out, 'error', '送信に失敗しました: ' + err.message); })
@@ -1227,6 +1273,7 @@ function shortDate(s) {
 }
 
 function loadSweep(force) {
+  if (window.SweepPosts) SweepPosts.load();   // 投稿予定（js/sweepposts.js）
   var sum = document.getElementById('swSummary');
   setMsg(sum, 'muted', '読み込み中…');
   RUN.withForce(force === true)

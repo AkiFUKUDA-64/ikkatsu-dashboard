@@ -18,9 +18,10 @@
   var pending = [];        // 10秒待ちの送信 {item, label, timer, until, run}
   var inflight = {};
   var UNDO_SEC = 10, SENT_KEY = 'ikkatsu_inbox_sent', SENT_DAYS = 1;
-  var TAGS = { sweep: '懸賞の応募候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案' };
-  var YES = { sweep: '応募を頼む', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く' };
-  var NO = { sweep: '見送り', report: 'レポート画面へ', notice: '画面で見る', rule: '却下' };
+  var TAGS = { sweep: '懸賞の応募候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定' };
+  var YES = { sweep: '応募を頼む', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認' };
+  var NO = { sweep: '見送り', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下' };
+  var POST_KIND = { normal: '通常投稿', campaign_quote: 'キャンペーン（引用）', campaign_reply: 'キャンペーン（返信）' };
 
   function e(s) { return esc(s == null ? '' : s); }
   function link(u, text) { return /^https:\/\//.test(u || '') ? '<a href="' + e(u) + '" target="_blank" rel="noopener noreferrer">' + e(text) + '</a>' : ''; }
@@ -70,6 +71,8 @@
     if (inbox) {
       if (inbox.aiJudge) rows.push({ kind: 'ai', tab: 'judge', label: 'AI活用 判定待ち ' + inbox.aiJudge + '件' });
       if (inbox.aiMaybe) rows.push({ kind: 'ai', tab: 'maybe', label: 'AI活用 導入済みかも ' + inbox.aiMaybe + '件' });
+      var posts = (inbox.swipe || []).filter(function (x) { return x.kind === 'post' && !sentAll()[x.key]; }).length;
+      if (posts) rows.push({ kind: 'post', label: '投稿予定 ' + posts + '件' });
       inbox.rules.forEach(function (r) {
         if (sentAll()[r.key]) return;
         rows.push({ kind: 'rule', key: r.key, label: 'ルール変更の提案：' + r.tabName + (r.row ? ' ' + r.row + '行目' : ' に行を足す') + '（' + (r.source || '提案元不明') + '）' });
@@ -100,6 +103,7 @@
         if (r.kind === 'action') Jump.go(r.a);
         else if (r.kind === 'ai') openAi(r.tab);
         else if (r.kind === 'rule') openDeck(r.key);
+        else if (r.kind === 'post' && window.Jump) Jump.go({ project: 'sweep_post', label: r.label });
       };
     });
     body.querySelectorAll('[data-unmark]').forEach(function (b) {
@@ -154,6 +158,9 @@
         '<div class="muted ib-p">いまの状態：' + e(x.state) + '</div><div class="ait-links">' + link(x.url, 'レポートを開く') + '</div>';
     } else if (x.kind === 'notice') {
       h += '<h3>' + e(x.label) + '</h3><div class="muted ib-p">「見た」にすると、中身が変わるまで出ません（あとで戻せます）</div>';
+    } else if (x.kind === 'post') {
+      h += '<div class="muted ib-p">' + e(POST_KIND[x.postKind] || x.postKind) + (x.campaign ? '・' + e(x.campaign) : '') + (x.deadline ? '・締切 ' + e(x.deadline) : '') + '</div>' +
+        '<div class="ib-post">' + e(x.text) + '</div><div class="muted ib-p">' + e(x.weight) + ' / 280　直してから承認するときは懸賞画面の「投稿予定」で</div>';
     } else if (x.kind === 'rule') {
       h += '<h3>' + e(x.tabName) + (x.row ? '　' + e(x.row) + '行目を変える' : '　に行を足す') + '</h3>';
       var n = Math.max(x.before.length, x.after.length), cols = '';
@@ -231,11 +238,13 @@
       else if (x.kind === 'sweep') later(x, '「' + x.title + '」の代理応募を頼みます', function () { return api('sweep_approve', { ids: [x.id] }); }, '代理応募を頼みました');
       else if (x.kind === 'report') later(x, x.rpt + ' を承認します', function () { return api('report_approve', { rpt: x.rpt, comment: '' }); }, '承認しました');
       else if (x.kind === 'rule') later(x, x.tabName + ' に提案を書きます', function () { return api('rule_proposal_decide', { id: x.id, yes: true }); }, 'ルールのシートに書きました');
+      else if (x.kind === 'post') later(x, '投稿予定を承認します', function () { return api('sp_decide', { id: x.id, decision: 'approve' }); }, '承認しました（Muse が投稿します）');
       renderDeck();
       return;
     }
     // いいえ
     if (x.kind === 'sweep') { deck.shift(); record(x, 'skip'); renderDeck(); return; }
+    if (x.kind === 'post') { deck.shift(); later(x, '投稿予定を却下します', function () { return api('sp_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
     if (x.kind === 'rule') { deck.shift(); later(x, x.tabName + ' の提案を却下します', function () { return api('rule_proposal_decide', { id: x.id, yes: false }); }, '却下しました（同じ提案は30日出ません）'); renderDeck(); return; }
     // レポート・通知のいいえ：その画面へ（記録しない）
     closeDeck();

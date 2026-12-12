@@ -6,6 +6,7 @@
   var ROUTES = {
     meeting:      { page: '会議', list: 'meetList', find: meetingCard },
     sweep:        { page: '自動化', tab: 'sweep', list: 'swList' },
+    sweep_post:   { page: '自動化', tab: 'sweep', list: 'spList', find: function () { return document.getElementById('spSection'); } },
     report:       { page: '勉強', tab: 'report' },
     exam_predict: { page: '勉強', tab: 'ep' },
     grad:         { page: '院試', tab: 'checkin', list: 'gradBody', find: firstCard('gradBody') },

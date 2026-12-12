@@ -12,21 +12,22 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=37">
+  <link rel="stylesheet" href="css/app.css?v=38">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=37"></script>
-  <script src="js/api.js?v=37"></script>
-  <script src="js/auth.js?v=37"></script>
-  <script src="js/app.js?v=37"></script>
-  <script src="js/camera.js?v=37"></script>
-  <script src="js/scores.js?v=37"></script>
-  <script src="js/jump.js?v=37"></script>
-  <script src="js/update.js?v=37"></script>
-  <script src="js/mdview.js?v=37"></script>
-  <script src="js/aitips.js?v=37"></script>
-  <script src="js/inbox.js?v=37"></script>
-  <script src="js/notes.js?v=37" defer></script>
-  <script src="js/dash.js?v=37" defer></script>
+  <script src="config.js?v=38"></script>
+  <script src="js/api.js?v=38"></script>
+  <script src="js/auth.js?v=38"></script>
+  <script src="js/app.js?v=38"></script>
+  <script src="js/camera.js?v=38"></script>
+  <script src="js/scores.js?v=38"></script>
+  <script src="js/jump.js?v=38"></script>
+  <script src="js/update.js?v=38"></script>
+  <script src="js/mdview.js?v=38"></script>
+  <script src="js/aitips.js?v=38"></script>
+  <script src="js/inbox.js?v=38"></script>
+  <script src="js/sweepposts.js?v=38"></script>
+  <script src="js/notes.js?v=38" defer></script>
+  <script src="js/dash.js?v=38" defer></script>
 </head>
 <body>
 <header>
@@ -315,6 +316,11 @@
     </div>
 
     <div id="sweepTab" class="hidden">
+      <section class="card" id="spSection">
+        <h2>投稿予定 <span id="spCount" class="count zero">…</span></h2>
+        <div id="spMsg" class="muted"></div>
+        <div id="spList" class="muted">読み込み中…</div>
+      </section>
       <section class="card">
         <h2>応募候補 <span id="swCount" class="count zero">…</span></h2>
         <div id="swSummary" class="muted" style="font-size:14px">読み込み中…</div>
