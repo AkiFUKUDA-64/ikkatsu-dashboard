@@ -117,6 +117,7 @@ function renderHome(items) {
 
 // ---- 勉強：予想問題 ----
 function loadExamSubjects(force) {
+  if (window.Textbook) Textbook.loadJobs();
   var list = document.getElementById('epList');
   list.className = 'muted'; list.textContent = '読み込み中…';
   RUN.withForce(force === true)

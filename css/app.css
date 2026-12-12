@@ -518,3 +518,33 @@ html.stale header::after {
 .att-saved li{padding:3px 0}
 .att-kind{display:inline-block;margin-right:6px;padding:0 7px;border-radius:999px;background:#eef2f7;font-size:12px}
 .att-none{font-size:13px;margin:4px 0}
+/* v40 教科書動画の読み取り */
+.cam-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cam-row .btn { flex: 1 1 140px; }
+#tbView { position: fixed; inset: 0; z-index: 57; background: #f2f2f7; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.tb-body { padding: 12px; max-width: 720px; margin: 0 auto; }
+.tb-pick { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0 4px; }
+.tb-pick .filepick { font-size: 17px; }
+.filepick:has(input:disabled) { color: #aeaeb2; cursor: default; }
+.tb-howto { font-size: 13px; margin-top: 10px; line-height: 1.6; }
+.tb-prog { height: 8px; background: #e5e5ea; border-radius: 4px; overflow: hidden; margin: 12px 0; }
+#tbBar { height: 100%; width: 0; background: #0071e3; transition: width .2s; }
+.tb-revhead { font-weight: 600; margin-bottom: 4px; }
+.tb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 10px 0; }
+.tb-cell { position: relative; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid #e5e5ea; }
+.tb-cell img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: #fafafa; }
+.tb-cell.off img { opacity: .25; }
+.tb-no { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; padding: 0 6px; border-radius: 9px; }
+.tb-t { position: absolute; left: 4px; bottom: 4px; background: rgba(255,255,255,.85); font-size: 11px; padding: 0 4px; border-radius: 4px; }
+.tb-cell button { position: absolute; right: 4px; top: 4px; border: none; background: rgba(255,255,255,.92); border-radius: 14px; min-width: 28px; height: 28px; font-size: 15px; cursor: pointer; }
+.tb-cell.off button { font-size: 12px; padding: 0 8px; }
+.tb-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.tb-btns .btn { flex: 1 1 140px; }
+#tbMsg { margin: 4px 4px 12px; font-size: 14px; }
+.tb-video { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; }
+.tb-job { padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+.tb-job .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 2px; }
+.tb-job .badge.wait { background: #fff4e0; color: #a05a00; }
+.tb-job .badge.done { background: #e6f6ea; color: #1d7a35; }
+.tb-job .badge.err { background: #fde8e8; color: #b3261e; }
+.tb-checked { font-size: 12px; margin-top: 8px; }

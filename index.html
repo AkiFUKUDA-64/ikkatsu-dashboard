@@ -12,22 +12,23 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=39">
+  <link rel="stylesheet" href="css/app.css?v=40">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=39"></script>
-  <script src="js/api.js?v=39"></script>
-  <script src="js/auth.js?v=39"></script>
-  <script src="js/app.js?v=39"></script>
-  <script src="js/camera.js?v=39"></script>
-  <script src="js/scores.js?v=39"></script>
-  <script src="js/jump.js?v=39"></script>
-  <script src="js/update.js?v=39"></script>
-  <script src="js/mdview.js?v=39"></script>
-  <script src="js/aitips.js?v=39"></script>
-  <script src="js/inbox.js?v=39"></script>
-  <script src="js/sweepposts.js?v=39"></script>
-  <script src="js/notes.js?v=39" defer></script>
-  <script src="js/dash.js?v=39" defer></script>
+  <script src="config.js?v=40"></script>
+  <script src="js/api.js?v=40"></script>
+  <script src="js/auth.js?v=40"></script>
+  <script src="js/app.js?v=40"></script>
+  <script src="js/camera.js?v=40"></script>
+  <script src="js/scores.js?v=40"></script>
+  <script src="js/jump.js?v=40"></script>
+  <script src="js/update.js?v=40"></script>
+  <script src="js/mdview.js?v=40"></script>
+  <script src="js/aitips.js?v=40"></script>
+  <script src="js/inbox.js?v=40"></script>
+  <script src="js/sweepposts.js?v=40"></script>
+  <script src="js/textbook.js?v=40"></script>
+  <script src="js/notes.js?v=40" defer></script>
+  <script src="js/dash.js?v=40" defer></script>
 </head>
 <body>
 <header>
@@ -85,8 +86,8 @@
 
   <section class="card">
     <h2>カメラ</h2>
-    <button id="camOpen" class="btn">カメラを開く</button>
-    <div class="muted" style="margin-top:10px;font-size:14px">「ドライブに保存」を押した写真は AI管理/ダッシュボード撮影 に保存されます</div>
+    <div class="cam-row"><button id="camOpen" class="btn">カメラを開く</button><button id="tbOpen" class="btn secondary">動画（教科書の読み取り）</button></div>
+    <div class="muted" style="margin-top:10px;font-size:14px">「ドライブに保存」を押した写真は AI管理/ダッシュボード撮影 に保存されます。動画は教科書をめくりながら撮ると、ページごとに書き起こします</div>
   </section>
 </main>
 
@@ -138,6 +139,12 @@
       <label class="check"><input type="checkbox" id="epMonitor">高品質で作る（モニター方式）</label>
       <button id="epSend" class="btn">作成を依頼する</button>
       <div id="epResult" class="muted" style="margin-top:10px;font-size:14px"></div>
+    </section>
+    <section class="card" id="tbSection">
+      <h2>教科書の読み取り</h2>
+      <div class="muted" style="font-size:14px">ホームの「動画（教科書の読み取り）」で撮った教科書の書き起こしの進み具合</div>
+      <div id="tbJobs" class="muted">読み込み中…</div>
+      <button id="tbJobsReload" class="btn secondary">更新</button>
     </section>
     <section class="card">
       <h2>作成済みの予想問題</h2>
@@ -384,6 +391,49 @@
       <div class="cvrow"><button id="cvRetake" class="cvbtn secondary">撮り直す</button></div>
     </div>
   </div>
+</div>
+
+<!-- 教科書動画の読み取り（js/textbook.js） -->
+<div id="tbView" class="hidden" role="dialog" aria-modal="true" aria-label="教科書の読み取り">
+  <div class="mdbar"><button id="tbBack" class="btn secondary small">← 閉じる</button><div><b>教科書の読み取り</b></div></div>
+  <div class="tb-body">
+    <section class="card" id="tbPick">
+      <label class="field" for="tbSubject">教科（予想問題作成と同じ一覧）</label>
+      <select id="tbSubject"><option value="">読み込み中…</option></select>
+      <div class="tb-pick">
+        <label class="filepick">＋ 動画を撮る<input type="file" accept="video/*" capture="environment" id="tbShootIn" disabled></label>
+        <label class="filepick">＋ 動画を選ぶ<input type="file" accept="video/*" id="tbChooseIn" disabled></label>
+      </div>
+      <div class="muted" id="tbPickHint">先に教科を選んでください</div>
+      <div class="muted tb-howto">撮り方：1ページごとに1秒ほど止める・ページ全体が入るように・明るい所で。最大30ページ。動画は送らず、この端末でページの写真だけを切り出して送ります</div>
+    </section>
+    <section class="card hidden" id="tbWork">
+      <div id="tbWorkText">…</div>
+      <div class="tb-prog"><div id="tbBar"></div></div>
+      <button type="button" id="tbCancel" class="btn secondary">やめる</button>
+    </section>
+    <section class="card hidden" id="tbReview">
+      <div id="tbRevHead" class="tb-revhead"></div>
+      <div class="muted" style="font-size:14px">いらないページは × で外せます（送る前だけ）。横向きになっていたら「向きを直す」</div>
+      <div id="tbGrid" class="tb-grid"></div>
+      <div class="tb-btns">
+        <button type="button" id="tbRotate" class="btn secondary">↻ 向きを直す</button>
+        <button type="button" id="tbAgain" class="btn secondary">別の動画にする</button>
+      </div>
+      <button type="button" id="tbSend" class="btn">送る</button>
+    </section>
+    <section class="card hidden" id="tbDone">
+      <div id="tbDoneText" class="ok"></div>
+      <button type="button" id="tbNew" class="btn secondary">続けて別の動画を読む</button>
+    </section>
+    <div id="tbMsg" class="muted" role="status"></div>
+    <section class="card">
+      <h2>最近の読み取り</h2>
+      <div id="tbViewJobs" class="muted">読み込み中…</div>
+      <button id="tbViewJobsReload" class="btn secondary">更新</button>
+    </section>
+  </div>
+  <video id="tbVideo" class="tb-video" muted playsinline></video>
 </div>
 
 <div id="confirmBox" class="hidden" role="dialog" aria-modal="true">
