@@ -572,6 +572,34 @@ html.stale header::after {
 .se-recent { margin-top: 10px; }
 .se-recent summary { cursor: pointer; font-size: 14px; color: #6e6e73; }
 .se-foot { margin-top: 10px; font-size: 12px; }
+.se-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 15px; }
+.se-rl { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.se-name { font-weight: 600; color: #1d1d1f; overflow-wrap: anywhere; }
+a.se-name { color: #0071e3; text-decoration: none; }
+.se-row .se-prize { font-weight: 400; color: #3a3a3c; font-size: 14px; }
+.se-day { font-size: 14px; font-weight: 600; color: #1d1d1f; white-space: nowrap; }
+.se-day.est, .se-atext { color: #8e8e93; font-weight: 400; }
+.se-atext { font-size: 13px; }
+.se-row .btn.small { margin: 0; flex: none; }
+.se-won .se-row { background: #fff8e1; border: 2px solid #ffb300; border-radius: 12px; padding: 8px 12px; margin: 6px 0; }
+.se-cal { margin-top: 12px; }
+.se-calhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.se-calhead .btn.small { margin: 0; padding: 4px 12px; }
+.se-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.se-wd { text-align: center; font-size: 12px; color: #6e6e73; padding: 2px 0; }
+.se-wd.sun { color: #d70015; } .se-wd.sat { color: #0060c0; }
+.se-cell { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 46px; padding: 4px 0; border: 0; border-radius: 8px; background: transparent; font: inherit; color: #1d1d1f; cursor: pointer; }
+.se-cell .se-d { font-size: 14px; width: 26px; height: 26px; line-height: 26px; border-radius: 13px; }
+.se-cell.today .se-d { background: #ff3b30; color: #fff; font-weight: 700; }
+.se-cell.sel { background: #e8f0fe; outline: 2px solid #0071e3; }
+.se-mk { display: flex; align-items: center; gap: 2px; height: 14px; }
+.se-dot { width: 6px; height: 6px; border-radius: 3px; background: #0071e3; }
+.se-dot.est { background: #0071e3; opacity: .35; }
+.se-n { font-size: 11px; color: #0071e3; font-weight: 700; }
+.se-n.est { opacity: .45; font-weight: 400; }
+.se-dayhead { margin-top: 10px; }
+.se-none { padding: 8px 0; font-size: 14px; }
+.se-waithead { color: #8e8e93; }
 /* v42 教科書の読み取り：失敗したときの手がかり */
 .tb-diag { margin: -6px 4px 12px; font-size: 11px; color: #6e6e73; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
 .tb-revinfo { font-size: 12px; margin-bottom: 4px; }
