@@ -871,7 +871,7 @@ function renderReports(r) {
       (p.fileUrl ? '<a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a>' : '') +
       (p.folderUrl ? '<a href="' + esc(p.folderUrl) + '" target="_blank" rel="noopener">課題フォルダ</a>' : '') + '</div>';
     if (p.approvable) {
-      h += '<div id="' + id + '_apv"><label class="field" for="' + id + '_cm">承認コメント（任意）</label><textarea id="' + id + '_cm"></textarea>' +
+      h += '<div id="' + id + '_apv"><label class="field" for="' + id + '_cm">承認コメント（任意）</label><div class="field-note">Gemini と Claude に伝わります</div><textarea id="' + id + '_cm"></textarea>' +
         '<button class="btn" id="' + id + '_ok">承認する</button></div>' +
         '<div class="muted" id="' + id + '_res" style="margin-top:10px;font-size:14px"></div>';
     }
