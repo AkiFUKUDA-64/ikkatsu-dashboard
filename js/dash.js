@@ -776,7 +776,7 @@ function pickerDraw(pid) {
     b.onclick = function () { pickers[pid].files.splice(+b.dataset.i, 1); pickerErr(pid, ''); pickerDraw(pid); };
   });
   box.querySelectorAll('select').forEach(function (sel) {
-    sel.onchange = function () { pickers[pid].files[+sel.dataset.i].kind = sel.value; };
+    sel.onchange = function () { pickers[pid].files[+sel.dataset.i].kind = sel.value; if (pickers[pid].onChange) pickers[pid].onChange(); };
   });
   if (pickers[pid].onChange) pickers[pid].onChange();
 }
@@ -829,7 +829,8 @@ function attListHtml(files) {
 }
 
 // ---- 勉強：レポート ----
-var RP_STATE_CLASS = { '黒豆承認待ち': 'wait', '黒豆・Claude意見反映中': 'wait', '完了': 'done' };
+var RP_STATE_CLASS = { '黒豆承認待ち': 'wait', '黒豆・Claude意見反映中': 'wait', '完了': 'done', '添付待ち': 'pending', '中止': 'ex' };
+var RP_WAITING = '添付待ち', RP_STOPPED = '中止';   // 「新しく作る」の途中（v53〜）と、そのまま24時間たったもの
 function loadReports(force) {
   var sum = document.getElementById('rpSummary');
   setMsg(sum, 'muted', '読み込み中…');
@@ -845,15 +846,19 @@ function loadReports(force) {
 document.getElementById('rpReload').onclick = function () { loadReports(true); };
 
 function renderReports(r) {
+  var all = r.reports;
+  var active = all.filter(function (p) { return p.state !== RP_STOPPED; });
+  var stopped = all.filter(function (p) { return p.state === RP_STOPPED; });
+  rmSetSubjects(r.subjects || []);
   var cnt = document.getElementById('rpCount');
-  cnt.textContent = r.reports.length + '件';
-  cnt.classList.toggle('zero', r.reports.length === 0);
-  document.getElementById('rpSummary').textContent = r.reports.length
+  cnt.textContent = active.length + '件';
+  cnt.classList.toggle('zero', active.length === 0);
+  document.getElementById('rpSummary').textContent = all.length
     ? r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）'
     : '進行中のレポートはありません';
 
-  // 進行中
-  document.getElementById('rpList').innerHTML = r.reports.map(function (p) {
+  // 進行中（「中止」は下に畳む）
+  document.getElementById('rpList').innerHTML = active.map(function (p) {
     var pid = pickerId('rpt:' + p.rpt), id = 'rp' + p.rpt.replace(/\W/g, '');
     var h = '<section class="card" id="' + id + '"><div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
       '<h2 style="margin:0">' + esc(p.rpt) + ' ' + esc(p.subject) + '</h2>' +
@@ -861,6 +866,7 @@ function renderReports(r) {
       '<div class="rp-meta" style="margin-top:6px">' + esc(p.theme) +
       (p.round > 0 ? '<br>修正 ' + p.round + '周目' : '') +
       (p.updated ? '<br>最終更新 ' + esc(shortDate(p.updated)) : '') + '</div>' +
+      (p.state === RP_WAITING && p.abortAt ? '<div class="rp-abort">24時間たつと中止になります（作成 ' + esc(shortDate(p.created)) + ' → ' + esc(shortDate(p.abortAt)) + ' まで）</div>' : '') +
       '<div class="rp-links">' +
       (p.fileUrl ? '<a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a>' : '') +
       (p.folderUrl ? '<a href="' + esc(p.folderUrl) + '" target="_blank" rel="noopener">課題フォルダ</a>' : '') + '</div>';
@@ -877,9 +883,33 @@ function renderReports(r) {
     } else {
       h += '<div class="muted" style="font-size:14px">添付フォルダがまだありません</div>';
     }
+    if (p.state === RP_WAITING) {   // 「新しく作る」の続き：課題文の添付が揃ったら書き始める（= report_start_manual_go）
+      h += '<div class="sec-label">書き始める</div>' +
+        '<div class="muted rp-why" id="' + id + '_why"></div>' +
+        '<button class="btn" id="' + id + '_go" disabled>書き始める</button>' +
+        '<div class="muted" id="' + id + '_gores" style="margin-top:10px;font-size:14px;line-height:1.6"></div>';
+    }
     return h + '</section>';
   }).join('');
-  r.reports.forEach(bindReportCard);
+  active.forEach(bindReportCard);
+
+  // 中止（添付待ちのまま24時間たったもの）：「中止 n件」を開くと見える
+  var sb = document.getElementById('rpStopped');
+  if (!stopped.length) sb.innerHTML = '';
+  else {
+    sb.innerHTML = '<section class="card"><button type="button" id="rpStoppedBtn" class="btn secondary">' + rpStoppedLabel(stopped.length) + '</button>' +
+      '<div id="rpStoppedBody"' + (rpStoppedOpen ? '' : ' class="hidden"') + '>' + stopped.map(function (p) {
+        return '<div class="entry"><div class="top"><span class="cn">' + esc(p.rpt) + ' ' + esc(p.subject) + '</span><span class="badge ex">中止</span></div>' +
+          '<div class="cs">' + esc(p.theme) + (p.updated ? '<br>最終更新 ' + esc(shortDate(p.updated)) : '') + '</div>' +
+          (p.fileUrl ? '<div class="rp-links"><a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a></div>' : '') + '</div>';
+      }).join('') + '<p class="muted" style="font-size:13px;margin:8px 0 0">添付待ちのまま24時間たって止まったものです。続けるときは「新しく作る」からもう一度作ってください。</p></div></section>';
+    document.getElementById('rpStoppedBtn').onclick = function () {
+      rpStoppedOpen = !rpStoppedOpen;
+      document.getElementById('rpStoppedBody').classList.toggle('hidden', !rpStoppedOpen);
+      this.textContent = rpStoppedLabel(stopped.length);
+    };
+  }
+  rpJump();
 
   // 作成開始できる課題
   var sc = document.getElementById('rsCount'), open = r.startable.filter(function (t) { return !t.started; });
@@ -930,6 +960,19 @@ function renderReports(r) {
   r.startable.forEach(function (t, i) { if (!t.started) bindStartRow(t, 'rs' + i, pickerId('task:' + t.taskId)); });
 }
 var rsOtherOpen = false;
+var rpStoppedOpen = false;
+function rpStoppedLabel(n) { return (rpStoppedOpen ? '▲ 中止を閉じる' : '▼ 中止') + ' ' + n + '件'; }
+// 「この課題はもう RPT-NNN で始まっています」のとき、一覧を描き直したらそのカードへ移る
+var rpJumpTo = '';
+function rpJump() {
+  if (!rpJumpTo) return;
+  var el = document.getElementById('rp' + rpJumpTo.replace(/\W/g, ''));
+  if (!el) return;   // まだ一覧に無い（読み直し待ち）
+  rpJumpTo = '';
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.classList.add('rp-hit');
+  setTimeout(function () { el.classList.remove('rp-hit'); }, 2500);
+}
 
 // 書く範囲（作成開始と一緒に report_start の scope / note として送る）。何も触らなければ「全部・メモなし」
 var RS_SCOPES = [{ v: 'all', label: '全部' }, { v: 'kousatsu', label: '考察だけ' }, { v: 'kansou', label: '感想だけ' }];
@@ -968,29 +1011,85 @@ function bindReportCard(p) {
       });
     };
   }
+  var waiting = p.state === RP_WAITING;
+  var busy = rpBusy[p.rpt] || (rpBusy[p.rpt] = { on: false, saved: null });   // 一覧を描き直しても送信中のロックを残す
+  var goBtn = waiting ? document.getElementById(id + '_go') : null, goOut = waiting ? document.getElementById(id + '_gores') : null;
+  var why = waiting ? document.getElementById(id + '_why') : null;
+  var syncGo = function () {
+    if (!goBtn) return;
+    var reason = rpGoReason(busy.saved, pickers[pid]);
+    goBtn.disabled = busy.on || !!reason;
+    why.textContent = busy.on ? '' : reason;
+    why.classList.toggle('hidden', busy.on || !reason);
+  };
   if (p.attachFolderId) {
     var sb = document.getElementById(id + '_save'), so = document.getElementById(id + '_sres');
     var al = document.getElementById(id + '_alist');
-    var showList = function (files) { al.className = ''; al.innerHTML = attListHtml(files); pickers[pid].have = files.length; };
+    var showList = function (files) { al.className = ''; al.innerHTML = attListHtml(files); pickers[pid].have = files.length; busy.saved = files; syncGo(); };
     api('report_attach_list', { folderId: p.attachFolderId }).then(function (r) {
       if (r.ok) showList(r.files); else setMsg(al, 'error', r.error);
     }, function (err) { setMsg(al, 'error', '添付の一覧を読めませんでした: ' + err.message); });
     var syncBtn = function () {
       var n = pickers[pid].files.length;
-      sb.disabled = n === 0 || !pickerReady(pid);
+      sb.disabled = busy.on || n === 0 || !pickerReady(pid);
       sb.textContent = '添付に保存' + (n ? '（' + n + '個）' : '');
+      syncGo();
     };
     pickerBind(pid, syncBtn);
-    sb.onclick = function () {
-      sb.disabled = true;
-      pickerSave(pid, p.attachFolderId, function (i, n) { setMsg(so, 'muted', '保存中… ' + i + '/' + n); }, function (okN, errs, files) {
+    var saveAll = function (done) {   // 選んだ添付を1つずつ保存（「添付 2/3」）。done(失敗の数)
+      pickerSave(pid, p.attachFolderId, function (i, n) { setMsg(so, 'muted', '添付 ' + i + '/' + n + ' を保存中…'); }, function (okN, errs, files) {
         if (files) showList(files);
-        if (errs.length) setMsg(so, 'error', okN + '個を保存、' + errs.length + '個は失敗: ' + errs.join(' / '));
+        if (errs.length) setMsg(so, 'error', okN + '個を保存、' + errs.length + '個は失敗: ' + errs.join(' / ') + '（失敗したものは上に残っています。「添付に保存」でもう一度送れます）');
         else setMsg(so, 'ok', okN + '個を添付フォルダに保存しました');
-        syncBtn();
+        done(errs.length);
+      });
+    };
+    sb.onclick = function () {
+      if (busy.on) return;
+      busy.on = true; syncBtn();
+      saveAll(function () { busy.on = false; syncBtn(); });
+    };
+    if (goBtn) goBtn.onclick = function () {
+      if (busy.on || rpGoReason(busy.saved, pickers[pid])) return;
+      var n = pickers[pid].files.length;
+      askConfirm(p.rpt + '（' + p.subject + '「' + p.theme + '」）を書き始めます。\n' +
+        (n ? '選んだ添付 ' + n + '個を先に保存してから、' : '') + 'Claude が初稿を書き始めます（状態は「Claude初稿待ち」へ）。\n\nよいですか？', '書き始める', function () {
+        busy.on = true; syncBtn();
+        var go = function () {
+          setMsg(goOut, 'muted', '送信中…');
+          RUN
+            .withSuccessHandler(function (r) {
+              busy.on = false;
+              if (!r.ok) { setMsg(goOut, 'error', r.error); syncBtn(); return; }
+              setMsg(goOut, 'ok', r.alreadyStarted ? 'もう書き始めていました（いまの状態: ' + (r.state || '不明') + '）' : '書き始めました（' + (r.state || 'Claude初稿待ち') + ' へ）');
+              rpApplyState(p.rpt, r.state, r.approvable);
+              goBtn.classList.add('hidden'); why.classList.add('hidden');
+              var ab = document.querySelector('#' + id + ' .rp-abort'); if (ab) ab.remove();
+              loadReports(true);
+            })
+            .withFailureHandler(function (err) { busy.on = false; setMsg(goOut, 'error', '送信に失敗しました: ' + err.message + '（もう一度押しても二重にはなりません）'); syncBtn(); })
+            .submitReportStartManualGo({ rpt: p.rpt });
+        };
+        if (!n) { go(); return; }
+        saveAll(function (failed) {
+          if (failed) { busy.on = false; setMsg(goOut, 'error', '添付の保存に失敗したものがあるため、まだ書き始めていません'); syncBtn(); return; }
+          go();
+        });
       });
     };
   }
+  if (waiting && !p.attachFolderId) { why.textContent = '添付フォルダが分からないため、ここからは書き始められません（「更新」で読み直してください）'; return; }
+  syncGo();
+}
+var rpBusy = {};   // rpt → {on: 送信中, saved: 保存済みの添付一覧}
+/** 書き始められない理由（無ければ ''）：課題文が保存済みか、これから保存するものの中にあること */
+function rpGoReason(saved, pk) {
+  var files = (pk && pk.files) || [];
+  if (files.some(function (f) { return !f.dataUrl; })) return '添付を読み込み中です';
+  var has = function (l) { return (l || []).some(function (x) { return x.kind === '課題文'; }); };
+  if (saved === null && !has(files)) return '添付の一覧を読み込み中です';
+  if (!has(saved) && !has(files)) return '種類「課題文」の添付が1つ以上ないと書き始められません';
+  return '';
 }
 
 // ---- 承認のあとの状態（v52〜）：承認が通ったら（スワイプの「はい」でも）黒板ファイルから状態を読み直し、札とボタンをすぐ合わせる ----
@@ -1062,6 +1161,188 @@ function bindStartRow(t, id, pid) {
         .submitReportStart(req);
     });
   };
+}
+
+// ---- 新しく作る（v53〜）：LMS にない課題のレポート ----
+// 受け口は「全部届いてから始める」形：① report_start_manual（黒板を「添付待ち」で作る）→ ② 添付を1つずつ report_attach
+// → ③ report_start_manual_go（Claude を起こす）。②で失敗したら③は送らず、失敗したファイルだけ「もう一度送る」。
+// 画面を閉じても、進行中のレポートの「添付待ち」カードから続けられる（24時間たつと受け口が「中止」にする）
+var RM_PID = pickerId('manual:new');
+var rm = { busy: false, nonce: '', rpt: '', folderId: '', saved: null, scope: 'all', subjects: [], drawn: false };
+function rmEl(k) { return document.getElementById('rm' + k); }
+function rmSetSubjects(list) {
+  rm.subjects = list || [];
+  var sel = rmEl('SubjSel');
+  if (!sel) return;
+  var cur = sel.value;
+  sel.innerHTML = '<option value="">' + (rm.subjects.length ? '（今までの科目から選ぶ）' : '（候補はまだありません）') + '</option>' +
+    rm.subjects.map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+}
+function rmDraw() {
+  var f = rmEl('Form');
+  f.innerHTML =
+    '<label class="field" for="rmSubj">科目名<span class="req">必須</span></label>' +
+    '<select id="rmSubjSel" aria-label="今までの科目から選ぶ"></select>' +
+    '<input type="text" id="rmSubj" maxlength="60" placeholder="候補にない科目はここに打ち込む" style="margin-top:6px">' +
+    '<label class="field" for="rmTitle">課題名<span class="req">必須</span></label>' +
+    '<input type="text" id="rmTitle" maxlength="100" placeholder="例：実験3 レポート">' +
+    '<label class="field" for="rmDate">締切（日付と時刻）<span class="req">必須</span></label>' +
+    '<div class="rm-dl"><input type="date" id="rmDate"><input type="time" id="rmTime" aria-label="締切の時刻"></div>' +
+    '<label class="field">書く範囲</label>' +
+    '<div class="tabs small" id="rmScope" style="margin:0">' + RS_SCOPES.map(function (o) {
+      return '<button type="button" data-v="' + o.v + '"' + (rm.scope === o.v ? ' class="on"' : '') + '>' + o.label + '</button>';
+    }).join('') + '</div>' +
+    '<label class="field" for="rmNote">メモ（任意・200字まで）<span class="muted" id="rmNoteN" style="margin-left:6px">0/200</span></label>' +
+    '<textarea id="rmNote" maxlength="200" placeholder="例：図3の結果に絞って"></textarea>' +
+    '<div class="sec-label">添付（種類「課題文」を1つ以上）<span class="req">必須</span></div>' + pickerHtml(RM_PID) +
+    '<div class="muted rp-why" id="rmWhy"></div>' +
+    '<button class="btn" id="rmSend" disabled>作成する</button>' +
+    '<button class="btn secondary hidden" id="rmRetry">もう一度送る</button>' +
+    '<button class="btn hidden" id="rmGo">書き始める</button>' +
+    '<div class="muted" id="rmRes" style="margin-top:10px;font-size:14px;line-height:1.6"></div>';
+  rmSetSubjects(rm.subjects);
+  rmEl('SubjSel').onchange = function () { if (this.value) rmEl('Subj').value = this.value; rmRefresh(); };
+  rmEl('Subj').oninput = function () { var sel = rmEl('SubjSel'); if (sel.value !== this.value) sel.value = ''; rmChanged(); };
+  ['Title', 'Date', 'Time'].forEach(function (k) { rmEl(k).oninput = rmChanged; rmEl(k).onchange = rmChanged; });
+  rmEl('Note').oninput = function () { rmEl('NoteN').textContent = this.value.length + '/200'; rmChanged(); };
+  document.querySelectorAll('#rmScope button').forEach(function (b) {
+    b.onclick = function () {
+      if (rm.busy || rm.rpt) return;
+      rm.scope = b.dataset.v;
+      document.querySelectorAll('#rmScope button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      rmChanged();
+    };
+  });
+  pickerBind(RM_PID, rmRefresh);
+  rmEl('Send').onclick = rmSend;
+  rmEl('Retry').onclick = function () { if (!rm.busy && rm.rpt) { rm.busy = true; rmRefresh(); rmAttachThenGo(); } };
+  rmEl('Go').onclick = function () { if (!rm.busy && rm.rpt) { rm.busy = true; rmRefresh(); rmGo(); } };
+  rm.drawn = true;
+  rmRefresh();
+}
+function rmVals() {
+  return {
+    subject: rmEl('Subj').value.replace(/\s+/g, ' ').trim(), title: rmEl('Title').value.replace(/\s+/g, ' ').trim(),
+    date: rmEl('Date').value, time: rmEl('Time').value, scope: rm.scope, note: rmEl('Note').value.trim().slice(0, 200)
+  };
+}
+/** 送れない理由（無ければ ''） */
+function rmReason() {
+  var v = rmVals(), files = pickers[RM_PID].files;
+  if (!v.subject) return '科目名を入れてください（候補から選ぶか、打ち込む）';
+  if (!v.title) return '課題名を入れてください';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return '締切の日付を入れてください';
+  if (!/^\d{2}:\d{2}/.test(v.time)) return '締切の時刻を入れてください';
+  if (!files.some(function (f) { return f.kind === '課題文'; })) return '種類「課題文」の添付を1つ以上入れてください（課題文が無いと Claude が書き始められません）';
+  if (!pickerReady(RM_PID)) return '添付を読み込み中です';
+  return '';
+}
+function rmChanged() { if (!rm.rpt) rm.nonce = ''; rmRefresh(); }   // 中身が変わったら別の送信として扱う
+function rmRefresh() {
+  if (!rm.drawn) return;
+  var started = !!rm.rpt;   // もう黒板を作った（添付の続き・書き始めるの段）
+  ['SubjSel', 'Subj', 'Title', 'Date', 'Time', 'Note'].forEach(function (k) { rmEl(k).disabled = rm.busy || started; });
+  document.querySelectorAll('#rmScope button').forEach(function (b) { b.disabled = rm.busy || started; });
+  var send = rmEl('Send'), why = rmEl('Why');
+  var reason = started ? '' : rmReason();
+  send.classList.toggle('hidden', started);
+  send.disabled = rm.busy || !!reason;
+  why.textContent = rm.busy ? '' : reason;
+  why.classList.toggle('hidden', rm.busy || !reason);
+  var pending = pickers[RM_PID].files.length;
+  rmEl('Retry').classList.toggle('hidden', !started || !pending);
+  rmEl('Retry').disabled = rm.busy || !pickerReady(RM_PID);
+  rmEl('Retry').textContent = 'もう一度送る（' + pending + '個）';
+  rmEl('Go').classList.toggle('hidden', !started || !!pending);
+  rmEl('Go').disabled = rm.busy;
+  document.getElementById('rmNew').disabled = rm.busy;
+}
+function rmReset() {
+  rm.nonce = ''; rm.rpt = ''; rm.folderId = ''; rm.saved = null; rm.scope = 'all';
+  pickers[RM_PID] = { files: [], have: 0 };
+  rmDraw();
+}
+document.getElementById('rmNew').onclick = function () {
+  var f = rmEl('Form'), open = f.classList.contains('hidden');
+  if (!open && rm.busy) return;
+  if (!rm.drawn) rmDraw();
+  f.classList.toggle('hidden', !open);
+  this.textContent = open ? '▲ 新しく作るを閉じる' : '＋ 新しく作る（LMS にない課題）';
+};
+function rmSend() {
+  if (rm.busy || rm.rpt || rmReason()) return;
+  var v = rmVals(), files = pickers[RM_PID].files;
+  var req = { subject: v.subject, title: v.title, deadline: v.date + ' ' + v.time.slice(0, 5), scope: v.scope, note: v.note };
+  rm.busy = true; rmRefresh();
+  askConfirm('LMS にない課題のレポートを新しく作ります。\n\n科目名: ' + req.subject + '\n課題名: ' + req.title + '\n締切: ' + shortDate(req.deadline) +
+    '\n書く範囲: ' + rsScopeText(v) + '\n添付 ' + files.length + '個（' + files.map(function (f) { return f.kind + '：' + f.name; }).join('、') + '）\n\n' +
+    '黒板ファイルと課題フォルダを作り、添付を1つずつ送ってから Claude が初稿を書き始めます。\nよいですか？', '作成する', function () {
+    if (!rm.nonce) rm.nonce = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    req.nonce = rm.nonce;
+    var out = rmEl('Res');
+    setMsg(out, 'muted', '作成しています…');
+    RUN
+      .withSuccessHandler(function (r) {
+        if (!r.ok) { rm.busy = false; setMsg(out, 'error', r.error); rmRefresh(); return; }
+        if (r.alreadyStarted) {
+          rm.busy = false; rm.nonce = '';
+          setMsg(out, 'error', 'この課題はもう ' + r.rpt + ' で始まっています' + (r.state ? '（いまの状態: ' + r.state + '）' : '') + '。そのカードへ移ります');
+          rmRefresh();
+          rpJumpTo = r.rpt;
+          loadReports(true);
+          return;
+        }
+        rm.rpt = r.rpt; rm.folderId = r.attachFolderId;
+        rm.abortAt = r.abortAt || '';
+        rmAttachThenGo();
+      })
+      .withFailureHandler(function (err) {
+        // 届いたか分からないので nonce は残す（もう一度押しても二重に作らない）
+        rm.busy = false;
+        setMsg(out, 'error', '作成できたか確かめられませんでした: ' + err.message + '（もう一度押しても二重には作りません）');
+        rmRefresh();
+      })
+      .submitReportStartManual(req);
+  }, function () { rm.busy = false; rmRefresh(); });
+}
+function rmAttachThenGo() {
+  var out = rmEl('Res'), head = rm.rpt + ' を作りました（添付待ち）。';
+  if (!pickers[RM_PID].files.length) { rmGo(); return; }
+  pickerSave(RM_PID, rm.folderId, function (i, n) { setMsg(out, 'muted', head + '添付 ' + i + '/' + n + ' を送っています…'); }, function (okN, errs, files) {
+    if (files) rm.saved = files;
+    if (errs.length) {
+      rm.busy = false;
+      out.className = 'error';
+      out.textContent = head + '添付 ' + okN + '個を送り、' + errs.length + '個は失敗しました: ' + errs.join(' / ') +
+        '。失敗したものだけ「もう一度送る」で送り直せます（全部届くまで書き始めません）。画面を閉じても、進行中のレポートの ' + rm.rpt + ' から続けられます' +
+        (rm.abortAt ? '（' + shortDate(rm.abortAt) + ' までに。過ぎると中止）' : '（24時間で中止）') + '。';
+      rmRefresh();
+      loadReports(true);   // 「添付待ち」のカードを出しておく
+      return;
+    }
+    rmGo();
+  });
+}
+function rmGo() {
+  var out = rmEl('Res'), rpt = rm.rpt;
+  setMsg(out, 'muted', rpt + '：添付が全部届きました。書き始めています…');
+  RUN
+    .withSuccessHandler(function (r) {
+      rm.busy = false;
+      if (!r.ok) { setMsg(out, 'error', rpt + '：' + r.error); rmRefresh(); loadReports(true); return; }
+      var n = (rm.saved || []).length;
+      rmReset();
+      rmEl('Form').classList.remove('hidden');
+      setMsg(rmEl('Res'), 'ok', rpt + ' を作りました。' + (r.alreadyStarted ? 'もう書き始めていました（いまの状態: ' + (r.state || '不明') + '）' : 'Claude が初稿を書き始めます（' + (r.state || 'Claude初稿待ち') + '・添付 ' + (r.attachments || n) + '個）'));
+      rpJumpTo = rpt;
+      loadReports(true);
+    })
+    .withFailureHandler(function (err) {
+      rm.busy = false;
+      setMsg(out, 'error', rpt + '：書き始められたか確かめられませんでした: ' + err.message + '（「書き始める」をもう一度押しても二重にはなりません）');
+      rmRefresh();
+    })
+    .submitReportStartManualGo({ rpt: rpt });
 }
 
 // ---- 会議：判断待ち ----

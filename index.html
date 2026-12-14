@@ -12,24 +12,24 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=52">
+  <link rel="stylesheet" href="css/app.css?v=53">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=52"></script>
-  <script src="js/api.js?v=52"></script>
-  <script src="js/auth.js?v=52"></script>
-  <script src="js/app.js?v=52"></script>
-  <script src="js/camera.js?v=52"></script>
-  <script src="js/scores.js?v=52"></script>
-  <script src="js/jump.js?v=52"></script>
-  <script src="js/update.js?v=52"></script>
-  <script src="js/mdview.js?v=52"></script>
-  <script src="js/aitips.js?v=52"></script>
-  <script src="js/inbox.js?v=52"></script>
-  <script src="js/sweepposts.js?v=52"></script>
-  <script src="js/textbook.js?v=52"></script>
-  <script src="js/sweepentries.js?v=52"></script>
-  <script src="js/notes.js?v=52" defer></script>
-  <script src="js/dash.js?v=52" defer></script>
+  <script src="config.js?v=53"></script>
+  <script src="js/api.js?v=53"></script>
+  <script src="js/auth.js?v=53"></script>
+  <script src="js/app.js?v=53"></script>
+  <script src="js/camera.js?v=53"></script>
+  <script src="js/scores.js?v=53"></script>
+  <script src="js/jump.js?v=53"></script>
+  <script src="js/update.js?v=53"></script>
+  <script src="js/mdview.js?v=53"></script>
+  <script src="js/aitips.js?v=53"></script>
+  <script src="js/inbox.js?v=53"></script>
+  <script src="js/sweepposts.js?v=53"></script>
+  <script src="js/textbook.js?v=53"></script>
+  <script src="js/sweepentries.js?v=53"></script>
+  <script src="js/notes.js?v=53" defer></script>
+  <script src="js/dash.js?v=53" defer></script>
 </head>
 <body>
 <header>
@@ -106,12 +106,17 @@
       <button data-tab="note">ノート</button>
     </div>
     <div id="reportTab" class="hidden">
+      <section class="card" id="rmCard">
+        <button type="button" id="rmNew" class="btn">＋ 新しく作る（LMS にない課題）</button>
+        <div id="rmForm" class="hidden"></div>
+      </section>
       <section class="card">
         <h2>進行中のレポート <span id="rpCount" class="count zero">…</span></h2>
         <div id="rpSummary" class="muted" style="font-size:14px">読み込み中…</div>
         <button id="rpReload" class="btn secondary">更新</button>
       </section>
       <div id="rpList"></div>
+      <div id="rpStopped"></div>
       <section class="card">
         <h2>作成開始できる課題 <span id="rsCount" class="count zero">…</span></h2>
         <div id="rsList" class="muted">読み込み中…</div>

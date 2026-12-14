@@ -640,3 +640,10 @@ a.se-name { color: #0071e3; text-decoration: none; }
 .tb-fail-btns .btn { flex: 1 1 auto; margin: 0; }
 .tb-fail-msg { font-size: 13px; margin-top: 4px; }
 .tb-fail-msg:empty { display: none; }
+/* レポート 新しく作る・添付待ち・中止（v53） */
+.rm-dl{display:flex;gap:8px}
+.rm-dl input{flex:1;min-width:0}
+.rp-why{font-size:13px;margin-top:10px}
+.rp-abort{margin-top:8px;font-size:13px;color:#a05a00;background:#fff4e0;border-radius:8px;padding:6px 10px;line-height:1.5}
+.card.rp-hit{box-shadow:0 0 0 3px #0071e3;transition:box-shadow .3s}
+#rmForm{margin-top:4px}
