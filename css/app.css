@@ -355,6 +355,24 @@ html.stale header::after {
 .ait-back h4 { font-size: 14px; margin: 4px 0; color: #6e6e73; }
 .ait-back ul, .ait-md ul { margin: 0 0 10px; font-size: 15px; line-height: 1.6; }
 .ait-back li, .ait-md li { padding: 2px 0; }
+/* 判定カード：まとめは全文。入らない分は js（fitJudge）が文字を小さく・裏へ続ける。カードの中はスクロールさせない */
+#aitStack .ait-back { overflow: hidden; }
+#aitStack .ait-fit { flex: 1 1 auto; min-height: 0; overflow: hidden; font-size: 15px; }
+#aitStack .ait-fit p { margin: 0 0 .5em; line-height: 1.65; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+#aitStack .ait-fit h4 { font-size: .92em; margin: .25em 0; }
+#aitStack .ait-fit ul { font-size: 1em; margin: 0 0 .5em; line-height: 1.55; }
+#aitStack .ait-fit li { padding: 1px 0; }
+#aitStack .ait-front .ait-fit { margin-top: 8px; }
+.ait-lab { font-size: .8em; font-weight: 600; color: #6e6e73; margin: .4em 0 .15em; }
+.ait-seg-tr p { color: #1d1d1f; }
+.ait-orig p { color: #48484a; font-size: .93em; }
+.ait-hint.ait-hint-more { color: #0071e3; }
+#aitStack .ait-fit p.ait-mdline { margin: 0 0 .3em; }
+#aitStack .ait-fit p.ait-cutnote { font-size: .85em; color: #b25000; }
+.ait-origd summary { font-size: 13px; color: #6e6e73; cursor: pointer; }
+/* 判定画面ではページを動かさない（js の syncLock）。iPhone のはね返りも止める */
+html.ait-lock, html.ait-lock body { overscroll-behavior: none; }
+html.ait-lock #aitStack, html.ait-lock .ait-btns, html.ait-lock .ait-under { touch-action: none; }
 .ait-links { font-size: 15px; margin: 6px 0; }
 .ait-links a { color: #0071e3; }
 .ait-meta { font-size: 12px; margin-top: auto; }

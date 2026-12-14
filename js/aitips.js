@@ -77,6 +77,7 @@
     $('aitListTab').classList.toggle('hidden', tab === 'judge');
     if (tab === 'judge') renderJudge(); else renderList(tab);
     renderPickBar();
+    syncLock();
   }
 
   // ---------- 判定 ----------
@@ -92,19 +93,144 @@
           '<div class="ait-top">' + tagsHtml(c) + (c.returned ? '<span class="ait-badge">保留から ' + (c.dec.holdCount + 1) + '回目</span>' : '') + stars(c.score) + '</div>' +
           '<h3>' + e(c.title) + '</h3>' +
           '<div class="ait-likes">♥ ' + e(c.likes) + (c.similar ? '　似た投稿 ' + e(c.similar) + '件' : '') + (c.source === 'official' ? '　公式' : c.source === 'manual' ? '　手動追加' : '') + '</div>' +
-          '<p class="ait-body">' + e(c.content) + '</p>' +
-          '<div class="ait-hint muted">タップで裏返す</div>' +
+          '<div class="ait-fit" id="aitFront">' + segsHtml(slice(frontSegs(c), 0, Infinity)) + '</div>' +
+          '<div class="ait-hint muted" id="aitHint">タップで裏返す</div>' +
         '</div>' +
         '<div class="ait-face ait-back">' +
-          '<h4>メリット</h4><ul>' + (c.merits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') || '<li class="muted">なし</li>') + '</ul>' +
-          '<h4>デメリット</h4><ul>' + (c.demerits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') || '<li class="muted">なし</li>') + '</ul>' +
-          '<div class="ait-links">' + link(c.url) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' +
+          '<div class="ait-fit" id="aitBack">' + backHtml(c, [], Infinity, Infinity) + '</div>' +
+          '<div class="ait-links">' + link(c.url, c.origText ? '元の投稿を開く' : undefined) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' +
           '<div class="ait-meta muted">' + e(c.author) + '　' + e((c.postedAt || '').replace('T', ' ').slice(0, 16)) + '　#' + e(c.serial) + '</div>' +
         '</div>' +
         '<div class="ait-stamp" id="aitStamp"></div>' +
       '</div>';
     setBtns(c);
     bindDrag($('aitCard'), c);
+    fitJudge();
+  }
+
+  // ---------- 表と裏に収める（カードの中はスクロールさせない：上スワイプ＝保留とぶつかるため） ----------
+  // 表：見出し＋まとめ全文（海外の投稿は＋日本語訳）。入らなければ文字を少し小さく（15→13px）、それでも入らない分は裏の先頭へ続ける。
+  // 裏：表のつづき・メリット・デメリット・原文。入らなければ 12px まで小さくし、それでも入らなければ原文→訳のつづきの順に短くし、
+  // メリット・デメリットを1行ずつに詰め、最後に 11px。まとめはそれでも入らないとき（画面がとても小さく、まとめが特に長い）だけ切って、一覧で全文と書く。
+  var FRONT_FONTS = [15, 14, 13], BACK_FONTS = [15, 14, 13, 12];
+  var LANGS = { en: '英語', zh: '中国語', ko: '韓国語', es: 'スペイン語', fr: 'フランス語', de: 'ドイツ語', pt: 'ポルトガル語', it: 'イタリア語', ru: 'ロシア語', id: 'インドネシア語', vi: 'ベトナム語', th: 'タイ語', hi: 'ヒンディー語', ar: 'アラビア語' };
+  function frontSegs(c) {
+    var segs = [{ k: 'sum', label: '', text: c.content || '' }];
+    if (c.textJa) segs.push({ k: 'tr', label: '投稿の訳' + (LANGS[c.lang] ? '（' + LANGS[c.lang] + 'から）' : ''), text: c.textJa });
+    return segs;
+  }
+  function segsLen(segs) { return segs.reduce(function (n, x) { return n + x.text.length; }, 0); }
+  /** 全体の a〜b 文字目だけの断片にする。cont：途中から始まる、cut：途中で終わる */
+  function slice(segs, a, b) {
+    var out = [], pos = 0;
+    segs.forEach(function (x) {
+      var s0 = pos, s1 = pos + x.text.length; pos = s1;
+      var from = Math.max(a, s0), to = Math.min(b, s1);
+      if (to > from || (x.text.length === 0 && a <= s0 && s0 < b)) out.push({ k: x.k, label: x.label, text: x.text.slice(from - s0, to - s0), cont: from > s0, cut: to < s1 });
+    });
+    return out;
+  }
+  function segsHtml(pieces, contNote) {
+    return pieces.map(function (x) {
+      var lab = x.label || (x.cont && contNote ? 'まとめ' : '');
+      return '<div class="ait-seg ait-seg-' + x.k + '">' + (lab ? '<div class="ait-lab">' + e(lab) + (x.cont && contNote ? '（表のつづき）' : '') + '</div>' : '') +
+        '<p>' + e(x.text) + (x.cut ? '…' : '') + '</p></div>';
+    }).join('');
+  }
+  function listHtml(a) { return (a || []).map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') || '<li class="muted">なし</li>'; }
+  /** 裏の中身。rest：表から続く断片。origN：原文を何文字出すか（0 なら原文の欄ごと出さない）。trN：訳のつづきを何文字まで出すか */
+  function backHtml(c, rest, origN, trN, compact, sumN) {
+    var r = rest.map(function (x) { return x.k === 'tr' && x.text.length > trN ? Object.assign({}, x, { text: x.text.slice(0, trN), cut: true }) : x; });
+    r = r.filter(function (x) { return x.k !== 'tr' || x.text.length; });
+    if (sumN != null) r = r.filter(function (x) { return x.k === 'sum'; }).map(function (x) { return Object.assign({}, x, { text: x.text.slice(0, sumN), cut: true }); });
+    var o = c.origText || '', on = Math.min(o.length, origN);
+    var md = compact
+      ? '<p class="ait-mdline"><b>メリット</b> ' + e((c.merits || []).join('／') || 'なし') + '</p><p class="ait-mdline"><b>デメリット</b> ' + e((c.demerits || []).join('／') || 'なし') + '</p>'
+      : '<h4>メリット</h4><ul>' + listHtml(c.merits) + '</ul><h4>デメリット</h4><ul>' + listHtml(c.demerits) + '</ul>';
+    return segsHtml(r, true) + (sumN != null ? '<p class="ait-cutnote">（長いのでここまで。判定のあと、保留・採用・不採用の一覧で全文が読めます）</p>' : '') + md +
+      (o && on > 0 ? '<div class="ait-seg ait-orig"><div class="ait-lab">原文</div><p lang="' + e(c.lang || '') + '">' + e(o.slice(0, on)) +
+        (on < o.length ? '…（つづきは元の投稿で）' : '') + '</p></div>' : '');
+  }
+  function fits(el) { return el.scrollHeight <= el.clientHeight + 1; }
+  /** fn(k) が入る最大の k（0〜max）。fn は el の中身を k で作り直す */
+  function maxFit(el, max, fn) {
+    var lo = 0, hi = max;
+    while (lo < hi) { var mid = Math.ceil((lo + hi) / 2); fn(mid); if (fits(el)) lo = mid; else hi = mid - 1; }
+    fn(lo);
+    return lo;
+  }
+  /** 切れ目を文の終わり（。！？改行）に寄せる（40字まで戻る） */
+  function niceCut(segs, k) {
+    var all = segs.map(function (x) { return x.text; }).join('');
+    for (var i = k; i > Math.max(0, k - 40); i--) if (/[。．！？!?\n]/.test(all.charAt(i - 1))) return i;
+    return k;
+  }
+  /** カードの高さを画面に合わせる：カード・ボタン・戻すの行が見え、下の「手動追加」が少しのぞく高さ（300〜560px） */
+  function sizeCard() {
+    var card = $('aitCard'), stack = $('aitStack'), under = document.querySelector('#aitJudgeTab .ait-under');
+    if (!card || !stack.offsetParent || !under) return false;
+    var sr = stack.getBoundingClientRect(), below = under.getBoundingClientRect().bottom - sr.bottom;
+    var h = Math.round(Math.max(300, Math.min(560, window.innerHeight - (sr.top + window.pageYOffset) - below - 52)));
+    card.style.height = h + 'px'; stack.style.minHeight = h + 'px';
+    return true;
+  }
+  function fitJudge() {
+    var c = queue[0], F = $('aitFront'), B = $('aitBack');
+    if (!c || !F || !B || !sizeCard() || !F.clientHeight) return;
+    var segs = frontSegs(c), total = segsLen(segs), cut = total, i;
+    for (i = 0; i < FRONT_FONTS.length; i++) {
+      F.style.fontSize = FRONT_FONTS[i] + 'px';
+      F.innerHTML = segsHtml(slice(segs, 0, total));
+      if (fits(F)) break;
+    }
+    if (!fits(F)) {
+      cut = maxFit(F, total, function (k) { F.innerHTML = segsHtml(slice(segs, 0, k)); });
+      cut = niceCut(segs, cut);
+      F.innerHTML = segsHtml(slice(segs, 0, cut));
+    }
+    $('aitHint').textContent = cut < total ? 'つづきは裏に（タップで裏返す）' : 'タップで裏返す';
+    $('aitHint').classList.toggle('ait-hint-more', cut < total);
+    var rest = cut < total ? slice(segs, cut, total) : [];
+    var olen = (c.origText || '').length, trLen = rest.reduce(function (n, x) { return x.k === 'tr' ? n + x.text.length : n; }, 0);
+    for (i = 0; i < BACK_FONTS.length; i++) {
+      B.style.fontSize = BACK_FONTS[i] + 'px';
+      B.innerHTML = backHtml(c, rest, Infinity, Infinity);
+      if (fits(B)) return;
+    }
+    // 短くする順：原文を頭の数行（ORIG_MIN 字）まで → 訳のつづき → メリット・デメリットを1行ずつ → 原文の欄を外す → まとめ（最後の手段）
+    // 原文・訳の全文は「元の投稿を開く」と一覧で読める
+    var ORIG_MIN = Math.min(olen, 90), sumLen = rest.reduce(function (n, x) { return x.k === 'sum' ? n + x.text.length : n; }, 0);
+    var at = function (o, t, cp) { B.innerHTML = backHtml(c, rest, o, t, cp); return fits(B); };
+    if (olen && maxFit(B, olen, function (k) { B.innerHTML = backHtml(c, rest, k, Infinity); }) >= ORIG_MIN && fits(B)) return;
+    if (at(ORIG_MIN, Infinity)) return;
+    if (trLen && maxFit(B, trLen, function (k) { B.innerHTML = backHtml(c, rest, ORIG_MIN, k); }) > 0 && fits(B)) return;
+    if (at(ORIG_MIN, 0)) return;
+    if (at(ORIG_MIN, 0, true)) return;
+    if (at(0, 0, true)) return;
+    B.style.fontSize = '11px';
+    if (at(0, 0, true)) return;
+    maxFit(B, sumLen, function (k) { B.innerHTML = backHtml(c, rest, 0, 0, true, k); });
+  }
+  var fitTimer = null;
+  window.addEventListener('resize', function () { clearTimeout(fitTimer); fitTimer = setTimeout(function () { if (isJudgeOpen()) fitJudge(); }, 150); });
+
+  // ---------- 判定画面ではページを動かさない（iPhone Safari・ホーム画面アプリ） ----------
+  // カード・ボタン・タブなどに触れて動かしてもページはスクロールしない（指の動きはカードだけが受ける）。
+  // 例外：下の「手動追加」・まとめの欄（少しのぞかせている）から始めた指、メニュー、確認の窓。ここだけはページ／窓の中を動かせる。
+  var lockOn = false;
+  var SCROLL_OK = '#menu, #confirmBox, #aitBundleBox, #aitAdd, .ait-foot';
+  document.addEventListener('touchmove', function (ev) {
+    if (!lockOn || !ev.cancelable) return;
+    var t = ev.target;
+    if (t && t.closest && t.closest(SCROLL_OK) && !t.closest('#aitCard')) return;
+    ev.preventDefault();
+  }, { passive: false });
+  function syncLock() {
+    var on = isJudgeOpen();
+    if (on === lockOn) return;
+    lockOn = on;
+    document.documentElement.classList.toggle('ait-lock', on);
+    if (on) { window.scrollTo(0, 0); fitJudge(); }
   }
 
   function setBtns(c) {
@@ -276,6 +402,8 @@
         : e((d.at || '').slice(0, 10)) + ' 判定') + '　#' + e(c.serial) + '</div>' +
       (kind === 'maybe' && c.maybeWhy ? '<div class="ait-why">' + e(c.maybeWhy) + '</div>' : '') + '</summary>' +
       '<p class="ait-body full">' + e(c.content) + '</p>' +
+      (c.textJa ? '<div class="ait-lab">投稿の訳</div><p class="ait-body full">' + e(c.textJa) + '</p>' +
+        (c.origText ? '<details class="ait-origd"><summary>原文</summary><p class="ait-body full" lang="' + e(c.lang || '') + '">' + e(c.origText) + '</p></details>' : '') : '') +
       '<div class="ait-md"><b>メリット</b><ul>' + c.merits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul>' +
       '<b>デメリット</b><ul>' + c.demerits.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul></div>' +
       '<div class="ait-links">' + link(c.url) + (c.noteUrl ? '　' + link(c.noteUrl, 'note を開く') : '') + '</div>' + extra +
@@ -570,6 +698,7 @@
     tab = t || 'judge';
     document.querySelectorAll('#aiTabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
     msg('');
+    syncLock();
     if (!data) load(false); else render();
   }
 
@@ -585,6 +714,11 @@
     $('aitBundleNo').onclick = closeBundle;
     $('aitBundleYes').onclick = sendBundle;
     $('aitBundleBox').onclick = function (ev) { if (ev.target === this) closeBundle(); };
+    // 別の画面・ホームへ移ったら戻す（dash.js が #aiPage・#sub の hidden を切り替える）
+    var mo = new MutationObserver(syncLock);
+    ['aiPage', 'sub', 'home'].forEach(function (id) { if ($(id)) mo.observe($(id), { attributes: true, attributeFilter: ['class'] }); });
+    var foot = $('aitSummary') && $('aitSummary').closest('section');
+    if (foot) foot.classList.add('ait-foot');
   });
 
   // ?aiadd=URL（iPhone のショートカットから）：URL を覚えて、ログインが済んだら（afterStart）判定画面で追加する。
