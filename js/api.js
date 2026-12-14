@@ -18,6 +18,7 @@
     ai_tips_propose: ['meetings', 'user_actions', 'bundle'],
     report_start: ['reports', 'user_actions', 'bundle'],
     report_approve: ['reports', 'user_actions', 'bundle'],
+    report_state: ['reports', 'user_actions', 'bundle'],
     report_image_save: ['reports', 'bundle'],
     exam_predict: ['exam_subjects'],
     grad_record_add: ['grad_records'], grad_record_edit: ['grad_records'], grad_record_delete: ['grad_records'],

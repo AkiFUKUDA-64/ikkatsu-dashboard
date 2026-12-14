@@ -857,7 +857,7 @@ function renderReports(r) {
     var pid = pickerId('rpt:' + p.rpt), id = 'rp' + p.rpt.replace(/\W/g, '');
     var h = '<section class="card" id="' + id + '"><div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
       '<h2 style="margin:0">' + esc(p.rpt) + ' ' + esc(p.subject) + '</h2>' +
-      '<span class="badge ' + (RP_STATE_CLASS[p.state] || '') + '">' + esc(p.state || '不明') + '</span></div>' +
+      '<span class="badge ' + (RP_STATE_CLASS[p.state] || '') + '" id="' + id + '_badge">' + esc(p.state || '不明') + '</span></div>' +
       '<div class="rp-meta" style="margin-top:6px">' + esc(p.theme) +
       (p.round > 0 ? '<br>修正 ' + p.round + '周目' : '') +
       (p.updated ? '<br>最終更新 ' + esc(shortDate(p.updated)) : '') + '</div>' +
@@ -865,8 +865,8 @@ function renderReports(r) {
       (p.fileUrl ? '<a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a>' : '') +
       (p.folderUrl ? '<a href="' + esc(p.folderUrl) + '" target="_blank" rel="noopener">課題フォルダ</a>' : '') + '</div>';
     if (p.approvable) {
-      h += '<label class="field" for="' + id + '_cm">承認コメント（任意）</label><textarea id="' + id + '_cm"></textarea>' +
-        '<button class="btn" id="' + id + '_ok">承認する</button>' +
+      h += '<div id="' + id + '_apv"><label class="field" for="' + id + '_cm">承認コメント（任意）</label><textarea id="' + id + '_cm"></textarea>' +
+        '<button class="btn" id="' + id + '_ok">承認する</button></div>' +
         '<div class="muted" id="' + id + '_res" style="margin-top:10px;font-size:14px"></div>';
     }
     h += '<div class="sec-label">添付（課題文・実験データ・資料）</div>';
@@ -954,9 +954,13 @@ function bindReportCard(p) {
         RUN
           .withSuccessHandler(function (r) {
             if (r.ok) {
-              btn.textContent = '承認済み';
-              document.getElementById(id + '_cm').disabled = true;
               setMsg(out, 'ok', '承認しました（' + (r.state || 'Gemini修正点待ち') + ' へ）');
+              rpApplyState(p.rpt, r.state, r.approvable);
+              rpRefreshOne(p.rpt);   // 黒板ファイルから読み直して札とボタンを合わせる
+            } else if (r.stale) {   // もう先へ進んでいた：いまの状態に合わせる
+              setMsg(out, 'error', r.error);
+              rpApplyState(p.rpt, r.state, r.approvable);
+              if (r.approvable) btn.disabled = false;
             } else { btn.disabled = false; setMsg(out, 'error', r.error); }
           })
           .withFailureHandler(function (err) { btn.disabled = false; setMsg(out, 'error', '送信に失敗しました: ' + err.message); })
@@ -988,6 +992,25 @@ function bindReportCard(p) {
     };
   }
 }
+
+// ---- 承認のあとの状態（v52〜）：承認が通ったら（スワイプの「はい」でも）黒板ファイルから状態を読み直し、札とボタンをすぐ合わせる ----
+// 状態ファイル（dashboard_state.json）は統合管理の収集が走るまで古いので、API が覚えた新しい状態をかぶせて返す
+function rpApplyState(rpt, state, approvable) {
+  if (!state) return;
+  var id = 'rp' + String(rpt).replace(/\W/g, '');
+  var badge = document.getElementById(id + '_badge');
+  if (badge) { badge.textContent = state; badge.className = 'badge ' + (RP_STATE_CLASS[state] || ''); }
+  var apv = document.getElementById(id + '_apv');
+  if (apv && !approvable) apv.remove();
+}
+function rpRefreshOne(rpt) {
+  ['reports', 'bundle', 'user_actions'].forEach(function (a) { if (window.DataCache) DataCache.drop(a); });
+  return api('report_state', { rpt: rpt }).then(function (r) {
+    if (r && r.ok) rpApplyState(rpt, r.state, r.approvable);
+    return r;
+  }, function () { return null; });   // 読み直せなくても承認の結果はそのまま
+}
+window.ReportFresh = rpRefreshOne;
 
 function bindStartRow(t, id, pid) {
   var btn = document.getElementById(id + '_go'), out = document.getElementById(id + '_res');

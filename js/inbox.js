@@ -288,6 +288,7 @@
     inflight[x.key] = true;
     run().then(function (r) {
       delete inflight[x.key];
+      if (x.kind === 'report' && r && (r.ok || r.stale) && window.ReportFresh) window.ReportFresh(x.rpt);   // レポート画面の札とボタンも読み直す
       if (!r || !r.ok) {
         if (r && (r.stale || r.done || r.gone)) { sentPut(x.key); load(); }   // 古い提案・もう決まった：山に戻さない
         throw new Error((r && r.error) || '送れませんでした');
