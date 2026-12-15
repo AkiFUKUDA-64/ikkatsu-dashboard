@@ -421,6 +421,98 @@
   function msg(text, cls) { var el = $('tbMsg'); el.className = cls || 'muted'; el.textContent = text || ''; }
   function step(name) { ['tbPick', 'tbWork', 'tbReview', 'tbDone'].forEach(function (id) { $(id).classList.toggle('hidden', id !== name); }); }
 
+  // ---- 送った写真の小さい控え（この端末の IndexedDB。無ければ開いている間だけメモリ）
+  // 「最近の読み取り」で書き起こせなかった写真を目で見分けるため。Drive からは取らない。30日で消す
+  var Thumbs = (function () {
+    var DB = 'ikkatsu-textbook', STORE = 'thumbs', KEEP_MS = 30 * 864e5, mem = {}, dbp = null;
+    function key(jobId, n) { return String(jobId) + '|' + n; }
+    function db() {
+      if (dbp) return dbp;
+      dbp = new Promise(function (res) {
+        var idb = null;
+        try { idb = window.indexedDB; } catch (e) {}
+        if (!idb) return res(null);
+        try {
+          var rq = idb.open(DB, 1);
+          rq.onupgradeneeded = function () { rq.result.createObjectStore(STORE); };
+          rq.onsuccess = function () { res(rq.result); };
+          rq.onerror = rq.onblocked = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+      return dbp;
+    }
+    function tx(mode, fn) {
+      return db().then(function (d) {
+        if (!d) return fn(null);
+        return new Promise(function (res) {
+          try {
+            var t = d.transaction(STORE, mode), s = t.objectStore(STORE), out = { v: null };
+            fn(s, out);
+            t.oncomplete = function () { res(out.v); };
+            t.onerror = t.onabort = function () { res(null); };
+          } catch (e) { res(null); }
+        });
+      });
+    }
+    function put(jobId, n, url) {
+      if (!jobId || !n || !url) return Promise.resolve();
+      var k = key(jobId, n), v = { url: url, at: Date.now() };
+      mem[k] = v;
+      return tx('readwrite', function (s) {
+        if (!s) return;
+        s.put(v, k);
+        var old = Date.now() - KEEP_MS, c = s.openCursor();   // 古い控えを消す
+        c.onsuccess = function () { var cur = c.result; if (!cur) return; if (!cur.value || cur.value.at < old) cur.delete(); cur.continue(); };
+      });
+    }
+    function get(jobId, n) {
+      var k = key(jobId, n);
+      if (mem[k]) return Promise.resolve(mem[k].url);
+      return tx('readonly', function (s, out) {
+        if (!s) return;
+        var g = s.get(k);
+        g.onsuccess = function () { out.v = g.result ? g.result.url : null; };
+      });
+    }
+    return { put: put, get: get };
+  })();
+  var THUMB_SIDE = 240;
+  /** data URL → 長辺 240px の小さい JPEG（読めなければ null） */
+  function smallJpeg(dataUrl) {
+    return new Promise(function (res) {
+      if (typeof Image === 'undefined') return res(null);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, sc = Math.min(1, THUMB_SIDE / Math.max(w, h));
+          if (!w || !h) return res(null);
+          var cv = document.createElement('canvas');
+          cv.width = Math.round(w * sc); cv.height = Math.round(h * sc);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          res(cv.toDataURL('image/jpeg', 0.7));
+        } catch (e) { res(null); }
+      };
+      img.onerror = function () { res(null); };
+      img.src = dataUrl;
+    });
+  }
+  /** 送った1枚の控えを残す（送るのは待たせない・失敗しても何もしない） */
+  function keepThumb(jobId, n, dataUrl) {
+    smallJpeg(dataUrl).then(function (u) { if (u) return Thumbs.put(jobId, n, u); }).catch(function () {});
+  }
+  /** 「最近の読み取り」の写真の枠に、この端末に残っている控えを入れる */
+  function fillThumbs(box) {
+    if (!box || !box.querySelectorAll) return;
+    box.querySelectorAll('.tb-fail-img').forEach(function (el) {
+      Thumbs.get(el.dataset.job, Number(el.dataset.n)).then(function (u) {
+        if (u) el.innerHTML = '<img src="' + u + '" alt="' + e(el.dataset.n) + '枚目の写真">';
+        else { el.classList.add('none'); el.textContent = '写真なし'; el.title = 'この写真はこの端末に残っていません（別の端末で送った・30日より前など）'; }
+      });
+    });
+  }
+  /** 切り出した順番の言い方（14 → 「14枚目」。教科書のページ番号が分かっていれば「14枚目（p.148）」） */
+  function nthLabel(n, pageNo) { return n + '枚目' + (pageNo ? '（p.' + e(pageNo) + '）' : ''); }
+
   // ---- 画面を点けたままにする（Screen Wake Lock。無い環境では何もしない）。裏に回ると外れるので、戻ったら取り直す
   var wake = null, wantWake = false, hides = 0, onVisible = [];
   function wakeOn() {
@@ -892,6 +984,7 @@
         msg('送っています… ' + st.next + ' / ' + list.length + 'ページ。' + WAIT_NOTE);
         return api('tb_page', { jobId: st.jobId, n: st.next, image: list[st.next - 1].dataUrl }).then(function (r2) {
           if (!r2.ok) throw new Error(r2.error);
+          keepThumb(st.jobId, st.next, list[st.next - 1].dataUrl);
           st.next++;
           return one(0);
         }, function (err) {
@@ -933,11 +1026,15 @@
     if (!r.jobs.length) return '<div class="muted">まだ読み取りはありません</div>';
     return r.jobs.map(function (j) {
       var nums = j.stage === '送信中' ? '届いた ' + j.received + ' / ' + j.expected
-        : '書き起こし ' + j.ok + ' / ' + j.received + (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + j.failedPages.map(function (n) { return 'p' + (n < 10 ? '0' : '') + n; }).join('・') + '）</span>' : '');
-      // 書き起こせなかったページ：もう一度読ませる・撮り直す（送っている途中は出さない）
-      var fails = j.stage === '送信中' ? '' : (j.failedDetail || []).map(function (f) {
-        return '<div class="tb-fail" data-job="' + e(j.id) + '" data-n="' + f.n + '"><div><b>p' + (f.n < 10 ? '0' : '') + f.n + '</b> 書き起こせませんでした' +
-          (f.error ? '<span class="muted">：' + e(f.error) + '</span>' : '') + '</div>' +
+        : '書き起こし ' + j.ok + ' / ' + j.received + (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + failList(j).map(function (f) { return nthLabel(f.n, f.pageNumber); }).join('・') + '）</span>' : '');
+      // 書き起こせなかった写真：もう一度読ませる・撮り直す（送っている途中は出さない）
+      // 番号は動画から切り出した順番（何枚目）。書き起こせていないので、教科書のページ番号はふつう分からない
+      var fl = j.stage === '送信中' ? [] : (j.failedDetail || []);
+      var fails = (fl.length ? '<div class="muted tb-fail-note">「○枚目」は動画から切り出した順番です（教科書のページ番号ではありません）</div>' : '') + fl.map(function (f) {
+        return '<div class="tb-fail" data-job="' + e(j.id) + '" data-n="' + f.n + '"><div class="tb-fail-row">' +
+          '<div class="tb-fail-img" data-job="' + e(j.id) + '" data-n="' + f.n + '"></div>' +
+          '<div><b>' + nthLabel(f.n, f.pageNumber) + '</b> の写真を書き起こせませんでした' +
+          (f.error ? '<span class="muted">：' + e(f.error) + '</span>' : '') + '</div></div>' +
           '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retry">もう一度読ませる</button>' +
           '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
       }).join('');
@@ -955,10 +1052,15 @@
         '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails + '</div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
+  /** 失敗した写真の一覧（failedDetail があればそれ。ページ番号 pageNumber が分かっていれば付いてくる） */
+  function failList(j) {
+    if (j.failedDetail && j.failedDetail.length) return j.failedDetail;
+    return (j.failedPages || []).map(function (n) { return { n: n }; });
+  }
   function loadJobs(boxId) {
     var box = $(boxId);
     if (!box) return;
-    api('tb_list', {}).then(function (r) { box.className = ''; box.innerHTML = jobsHtml(r); }, function (err) {
+    api('tb_list', {}).then(function (r) { box.className = ''; box.innerHTML = jobsHtml(r); fillThumbs(box); }, function (err) {
       if (!err.auth) { box.className = 'error'; box.textContent = '進み具合を読めませんでした: ' + err.message; }
     });
   }
@@ -1002,13 +1104,16 @@
     var x = retakeFor; retakeFor = null;
     if (!x || !file) return;
     rowBusy(x.row, true); rowMsg(x.row, '写真を縮めています…');
+    var sent = '';
     photoToJpeg(file).then(function (img) {
       rowMsg(x.row, '送っています…');
+      sent = img;
       var p = { jobId: x.jobId, image: img };
       if (x.n) p.n = x.n; else p.pageNumber = x.pageNumber;
       return api('tb_retake', p);
     }).then(function (r) {
       if (!r.ok) throw new Error(r.error);
+      if (r.n) keepThumb(x.jobId, r.n, sent);   // 撮り直した写真を、その番号の控えにする
       rowMsg(x.row, '撮り直しを送りました。数分のうちに書き起こします', 'ok');
       setTimeout(reloadAllJobs, 1500);
     }).catch(function (err) {

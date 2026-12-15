@@ -5,6 +5,7 @@
 // ・ページ数が多すぎる → 「あと N 枚足りません」
 // ・見直し画面で「この数で切り出し直す」→ 動画を頭から見直さず、その数に
 // ・切り出し直しを「やめる」→ 前のページのまま
+// ・最近の読み取り：失敗は「14枚目」（p14 と言わない）・写真の控え（送った端末だけ）・もう一度読ませる／撮り直すは前と同じ API
 'use strict';
 var fs = require('fs');
 var path = require('path');
@@ -29,7 +30,11 @@ function pixel(t, x, y, W, H) {
   return Math.max(0, Math.min(255, base + wob));
 }
 
-function makeEnv() {
+// 偽の Image：src を入れると少しあとで読めたことにする
+function FakeImage() { var self = this; this.naturalWidth = 1600; this.naturalHeight = 1200;
+  Object.defineProperty(this, 'src', { set: function () { setTimeout(function () { if (self.onload) self.onload(); }, 0); } }); }
+function makeEnv(opt) {
+  opt = opt || {};
   var els = {}, listeners = {}, seeks = { n: 0 };
   function classList() {
     var set = {};
@@ -72,21 +77,28 @@ function makeEnv() {
     createElement: function () { return elem('canvas'); },
     addEventListener: function (n, f) { (listeners[n] = listeners[n] || []).push(f); }
   };
-  var apiCalls = [];
+  var apiCalls = [], apiLog = [];
   var win = {
-    document: document, navigator: { userAgent: 'node-test' }, devicePixelRatio: 1, APP_VERSION: 'v60',
+    document: document, navigator: { userAgent: 'node-test' }, devicePixelRatio: 1, APP_VERSION: 'v61',
     URL: { createObjectURL: function () { return 'blob:x'; }, revokeObjectURL: function () {} },
     setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise, Uint8Array: Uint8Array, Uint8ClampedArray: Uint8ClampedArray, Float64Array: Float64Array,
     Math: Math, Object: Object, Array: Array, String: String, Number: Number, Error: Error, isFinite: isFinite, parseInt: parseInt, JSON: JSON, Infinity: Infinity,
     confirm: function () { return true; }, matchMedia: function () { return { matches: false }; }, addEventListener: function () {},
     esc: function (s) { return String(s); },
-    api: function (name, p) { apiCalls.push(name); return Promise.resolve(name === 'exam_subjects' ? [{ name: '数学' }] : { ok: true, jobs: [] }); }
+    api: function (name, p) {
+      apiCalls.push(name); apiLog.push([name, p]);
+      var r = opt.api && opt.api(name, p);
+      if (r !== undefined) return Promise.resolve(r);
+      return Promise.resolve(name === 'exam_subjects' ? [{ name: '数学' }] : { ok: true, jobs: [] });
+    },
+    Image: FakeImage
   };
+  if (opt.indexedDB) win.indexedDB = opt.indexedDB;
   win.window = win;
   vm.createContext(win);
   vm.runInContext(SRC, win, { filename: 'textbook.js' });
   (listeners.DOMContentLoaded || []).forEach(function (f) { f(); });
-  return { win: win, $: document.getElementById, seeks: seeks, apiCalls: apiCalls };
+  return { win: win, $: document.getElementById, seeks: seeks, apiCalls: apiCalls, apiLog: apiLog, listeners: listeners };
 }
 /** 見直し画面になる（または選ぶ画面に戻る）まで待つ */
 function waitReview(env) {
@@ -121,7 +133,7 @@ ok('ページ数なし：自動で8ページ前後・診断に基準線と「指
     assert.ok(n >= 7 && n <= 10, n + 'ページ ' + $('tbRevHead').textContent + '\n' + txt.split('\n').slice(0, 12).join('\n'));
     assert.ok(/ページ数の指定: なし（自動）/.test(txt));
     assert.ok(/めくりの基準（局所）: 普段の揺れ＝前後2秒の差の中央値/.test(txt));
-    assert.ok(/ページ数: v60 \d+ \/ v59 \d+/.test(txt), 'v60/v59 の行');
+    assert.ok(/ページ数: v6\d \d+ \/ v59 \d+/.test(txt), '今の版/v59 の行');
     assert.ok(/普段の揺れ（前後2秒の差の中央値・整数）:/.test(txt));
     assert.ok(!/v43|v44/.test(txt), '古い比較は出さない');
     assert.ok(/（自動）　v59：/.test($('tbDbgHead').textContent), $('tbDbgHead').textContent);
@@ -181,6 +193,139 @@ ok('切り出し直しを「やめる」：前のページのまま', function (
     return new Promise(function (r) { setTimeout(r, 200); }).then(function () { assert.strictEqual(count(env), 8, '後から書き換わらない'); });
   });
 });
+// ---- 最近の読み取り（偽の tb_list）
+function failJob(id, detail) {
+  return { id: id, subject: '数学', stage: '書き起こし済み', createdAt: '2026-12-15T10:00:00+09:00', expected: 40, received: 40,
+    ok: 40 - detail.length, failed: detail.length, error: '', failedPages: detail.map(function (f) { return f.n; }), failedDetail: detail, missing: [], dups: [] };
+}
+/** 「最近の読み取り」の箱：innerHTML から写真の枠を拾えるようにする（偽の DOM は HTML を解かないので） */
+function jobsBox(env) {
+  var box = env.$('tbViewJobs');
+  box.querySelectorAll = function (sel) {
+    if (sel !== '.tb-fail-img') return [];
+    var out = [], re = /<div class="tb-fail-img" data-job="([^"]*)" data-n="(\d+)"><\/div>/g, m;
+    while ((m = re.exec(box.innerHTML))) out.push({ dataset: { job: m[1], n: m[2] }, innerHTML: '', textContent: '', title: '', classList: { add: function (c) { this[c] = true; } } });
+    box._imgs = out;
+    return out;
+  };
+  return box;
+}
+function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }); }
+function loadList(env) { env.win.Textbook.open(); return tick(); }
+
+ok('最近の読み取り：失敗は「14枚目」と出し、p14 とは言わない（見出しの行も）', function () {
+  var list = { jobs: [failJob('J1', [{ n: 14, error: '止まりました' }, { n: 32, error: '' }])], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var h = box.innerHTML;
+    assert.ok(/失敗 2（14枚目・32枚目）/.test(h), h);
+    assert.ok(/<b>14枚目<\/b> の写真を書き起こせませんでした/.test(h));
+    assert.ok(/<b>32枚目<\/b>/.test(h));
+    assert.ok(!/\bp14\b|\bp32\b|>p\d/.test(h), 'p14 のような言い方が残っている');
+    assert.ok(/切り出した順番です（教科書のページ番号ではありません）/.test(h));
+    assert.strictEqual((h.match(/data-act="retry"/g) || []).length, 2);
+    assert.strictEqual((h.match(/data-act="retake"/g) || []).length, 2);
+    // この端末に控えが無い → 「写真なし」
+    assert.strictEqual(box._imgs.length, 2);
+    box._imgs.forEach(function (im) { assert.strictEqual(im.textContent, '写真なし'); assert.ok(im.classList.none); });
+  });
+});
+ok('ページ番号が分かっている写真は「14枚目（p.148）」と併記', function () {
+  var list = { jobs: [failJob('J1', [{ n: 14, pageNumber: '148' }, { n: 15 }])], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    assert.ok(/失敗 2（14枚目（p\.148）・15枚目）/.test(box.innerHTML), box.innerHTML);
+    assert.ok(/<b>14枚目（p\.148）<\/b>/.test(box.innerHTML));
+  });
+});
+ok('送った写真の控えが、書き起こせなかった写真の枠に出る（送った番号と同じ写真）', function () {
+  var list = { jobs: [], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_list') return list;
+    if (n === 'tb_start') return { ok: true, jobId: 'JOB7' };
+    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+  } });
+  var box = jobsBox(env);
+  return pick(env, 8).then(function () {
+    env.$('tbSend').onclick();
+    return tick(200);
+  }).then(function () {
+    var sent = env.apiLog.filter(function (x) { return x[0] === 'tb_page'; });
+    assert.strictEqual(sent.length, 8);
+    list.jobs = [failJob('JOB7', [{ n: 3 }, { n: 99 }])];
+    env.win.Textbook.open();
+    return tick();
+  }).then(function () {
+    var im3 = box._imgs[0], im99 = box._imgs[1];
+    assert.ok(/^<img src="data:image\/jpeg;base64,[^"]*" alt="3枚目の写真">$/.test(im3.innerHTML), im3.innerHTML);
+    assert.strictEqual(im99.textContent, '写真なし', '送っていない番号は写真なし');
+  });
+});
+ok('「もう一度読ませる」「撮り直す」：前と同じ API・同じ番号（撮り直した写真が控えになる）', function () {
+  var list = { jobs: [failJob('J1', [{ n: 14 }])], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_list') return list;
+    if (n === 'tb_retry' || n === 'tb_retake') return { ok: true, n: p.n };
+  } });
+  var box = jobsBox(env), clicked = 0;
+  env.$('tbRetakeIn').click = function () { clicked++; };
+  function click(act) {
+    var msgEl = { className: '', textContent: '' }, btn = { dataset: { act: act }, disabled: false };
+    var row = { dataset: { job: 'J1', n: '14' }, querySelector: function () { return msgEl; }, querySelectorAll: function () { return [btn]; } };
+    btn.closest = function (sel) { return sel === '.tb-fail' ? row : btn; };
+    env.listeners.click.forEach(function (f) { f({ target: btn }); });
+    return msgEl;
+  }
+  return loadList(env).then(function () {
+    var m = click('retry');
+    return tick().then(function () {
+      var call = env.apiLog.filter(function (x) { return x[0] === 'tb_retry'; });
+      assert.strictEqual(JSON.stringify(call.map(function (x) { return x[1]; })), JSON.stringify([{ jobId: 'J1', n: 14 }]));
+      assert.ok(/もう一度読ませます/.test(m.textContent), m.textContent);
+      click('retake');
+      assert.strictEqual(clicked, 1, '写真を選ぶ欄を開く');
+      env.$('tbRetakeIn').files = [{ size: 10, type: 'image/jpeg' }];
+      env.$('tbRetakeIn').onchange.call(env.$('tbRetakeIn'));
+      return tick(100);
+    }).then(function () {
+      var call = env.apiLog.filter(function (x) { return x[0] === 'tb_retake'; });
+      assert.strictEqual(call.length, 1);
+      assert.strictEqual(call[0][1].jobId, 'J1'); assert.strictEqual(call[0][1].n, 14); assert.ok(!('pageNumber' in call[0][1]));
+      env.win.Textbook.open();
+      return tick();
+    }).then(function () {
+      assert.ok(/alt="14枚目の写真"/.test(box._imgs[0].innerHTML), '撮り直した写真が控えになる');
+    });
+  });
+});
+if (process.env.FAKE_IDB) {
+  // 本物に近い IndexedDB（fake-indexeddb）で、控えが「画面を開き直しても」残ること：FAKE_IDB=<fake-indexeddb のパス> node tests/textbook_ui_test.js
+  ok('IndexedDB：開き直した画面（新しい env）でも控えが読める・30日より古い控えは消える', function () {
+    var idb = require(process.env.FAKE_IDB).indexedDB, list = { jobs: [], checkedAt: '' };
+    var api = function (n) {
+      if (n === 'tb_list') return list;
+      if (n === 'tb_start') return { ok: true, jobId: 'JOB9' };
+      if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+    };
+    env = makeEnv({ api: api, indexedDB: idb });
+    // 古い控えを1つ入れておく
+    return new Promise(function (res) {
+      var rq = idb.open('ikkatsu-textbook', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('thumbs'); };
+      rq.onsuccess = function () { var t = rq.result.transaction('thumbs', 'readwrite'); t.objectStore('thumbs').put({ url: 'data:old', at: Date.now() - 31 * 864e5 }, 'OLD|1'); t.oncomplete = function () { rq.result.close(); res(); }; };
+    }).then(function () { return pick(env, 8); }).then(function () { env.$('tbSend').onclick(); return tick(400); }).then(function () {
+      var env2 = makeEnv({ api: api, indexedDB: idb }), box = jobsBox(env2);
+      list.jobs = [failJob('JOB9', [{ n: 5 }]), failJob('OLD', [{ n: 1 }])];
+      env2.win.Textbook.open();
+      return tick(200).then(function () {
+        assert.ok(/alt="5枚目の写真"/.test(box._imgs[0].innerHTML), '新しい画面でも読める');
+        assert.strictEqual(box._imgs[1].textContent, '写真なし', '古い控えは消えている');
+      });
+    });
+  });
+}
 TESTS.reduce(function (p, t) {
   return p.then(function () { return t[1](); }).then(function () { pass++; console.log('  ok  ' + t[0]); });
 }, Promise.resolve()).then(function () { console.log(pass + ' 件 ok'); }, function (e) { console.error(e); process.exit(1); });
