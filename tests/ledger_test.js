@@ -2,7 +2,8 @@
 // ・ledger_set：新規作成・rev 衝突・不正な値・秘密値らしき文字列・書き手でない名前を断る
 // ・ledger_review：reviewed_at だけ変わる・rev 衝突を断る
 // ・ops_view：台帳＋実績＋state を id でつなぐ・台帳にない id を出す
-// ・hb：AI管理/ops_hb/hb_textbook.txt に「ISO時刻 ok」1行
+// ・hb：AI管理/ops_hb/hb_textbook.txt に「ISO時刻 ok」1行・hb_ai_tips は14分以上あけて
+// ・ops_view の日ごとの回数（ops_view_counts）・書き手の鍵 setupLedgerKeyMuse（偽のプロパティと Drive だけ）
 // ・--dump <file> を付けると、画面の試験用に ops_view の結果を JSON で書き出す
 'use strict';
 var path = require('path');
@@ -267,6 +268,111 @@ ok('おかしな id は書かない・Drive の失敗で投げない', function 
   var orig = console.error; console.error = function () {};
   assert.strictEqual(c.opsHeartbeat_('textbook', true), false);
   console.error = orig; c.DriveApp.getFolderById = keep;
+});
+
+console.log('動いた記録（ai_tips・14分以上あけて）');
+ok('最初は書く・14分たっていなければ書かない・14分たてば上書き', function () {
+  delete g.props.OPS_HB_LAST_AI_TIPS;
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), true);
+  var f = g.fileByName('hb_ai_tips.txt');
+  assert.ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00 ok\n$/.test(f.content), f.content);
+  var w = f.writes;
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), false, 'すぐ後は書かない');
+  g.props.OPS_HB_LAST_AI_TIPS = String(Date.now() - 13 * MIN - 50000);
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), false, '13分50秒では書かない');
+  assert.strictEqual(f.writes, w);
+  g.props.OPS_HB_LAST_AI_TIPS = String(Date.now() - 14 * MIN);
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), true, '14分で書く');
+  assert.strictEqual(f.writes, w + 1);
+  assert.strictEqual(Object.keys(g.files).filter(function (k) { return g.files[k].name === 'hb_ai_tips.txt'; }).length, 1, '1ファイルだけ');
+  g.props.OPS_HB_LAST_AI_TIPS = String(Date.now() + 3600000);
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), true, '先の時刻が入っていたら書く');
+});
+ok('書けなかったときは時刻を覚えない（次の回に書く）', function () {
+  delete g.props.OPS_HB_LAST_AI_TIPS;
+  var keep = c.DriveApp.getFolderById; c.DriveApp.getFolderById = function () { throw new Error('Drive down'); };
+  var hb = g.props.OPS_HB_FOLDER_ID; delete g.props.OPS_HB_FOLDER_ID;
+  var orig = console.error; console.error = function () {};
+  assert.strictEqual(c.opsHeartbeatEvery_('ai_tips', 14), false);
+  console.error = orig; c.DriveApp.getFolderById = keep; g.props.OPS_HB_FOLDER_ID = hb;
+  assert.ok(!g.props.OPS_HB_LAST_AI_TIPS);
+});
+
+console.log('ops_view の回数');
+ok('呼ぶたびに今日（JST）が1つ増える・7日より古い日は消える・読むだけでは変わらない', function () {
+  var today = c.Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+  function ago(n) { return new Date(Date.parse(today + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10); }
+  var seed = {}; seed[ago(7)] = 3; seed[ago(8)] = 5; seed[ago(30)] = 1; seed['bad'] = 2; seed[ago(1)] = 'x';
+  g.props.OPS_VIEW_COUNTS = JSON.stringify(seed);
+  c.getOpsView(); c.getOpsView(); c.REQ_FORCE_ = true; c.getOpsView(); c.REQ_FORCE_ = false;
+  var kept = JSON.parse(g.props.OPS_VIEW_COUNTS);
+  var want = {}; want[today] = 3; want[ago(7)] = 3;
+  same(kept, want);
+  var before = g.props.OPS_VIEW_COUNTS, r = c.opsViewCounts();
+  assert.strictEqual(g.props.OPS_VIEW_COUNTS, before, '読むだけ');
+  assert.strictEqual(r.today, today);
+  assert.strictEqual(r.days.length, 8);
+  assert.strictEqual(r.days[0].date, ago(7)); assert.strictEqual(r.days[0].count, 3);
+  assert.strictEqual(r.days[7].date, today); assert.strictEqual(r.days[7].count, 3);
+  assert.strictEqual(r.total, 6);
+});
+ok('プロパティが壊れていても表示は止めない・ロックが取れなければ数えない', function () {
+  g.props.OPS_VIEW_COUNTS = '{壊れ';
+  var v = c.getOpsView(); assert.ok(v && v.items);
+  assert.strictEqual(c.opsViewCounts().total, 1);
+  c.__lockBusy = true;
+  c.getOpsView();
+  c.__lockBusy = false;
+  assert.strictEqual(c.opsViewCounts().total, 1);
+});
+
+console.log('書き手の鍵（setupLedgerKeyMuse）');
+ok('すでに LEDGER_KEY_MUSE があれば何も変えずに止める', function () {
+  var log = console.log; console.log = function () {};
+  var r = c.setupLedgerKeyMuse();
+  console.log = log;
+  assert.strictEqual(r, 'exists');
+  assert.strictEqual(g.props.LEDGER_KEY_MUSE, KEY_MUSE);
+  assert.ok(!g.fileByName('ledger_key_muse_handoff.txt'));
+});
+ok('無ければ作る：プロパティとファイルが同じ値・ログは最後の4文字だけ・Claude の鍵は作らない・その鍵で Muse として ledger_set の入口を通る', function () {
+  delete g.props.LEDGER_KEY_MUSE; delete g.props.LEDGER_KEY_CLAUDE;
+  var lines = [], log = console.log; console.log = function (s) { lines.push(String(s)); };
+  var r = c.setupLedgerKeyMuse();
+  console.log = log;
+  assert.strictEqual(r, 'ok');
+  var key = g.props.LEDGER_KEY_MUSE;
+  assert.ok(/^[0-9a-f]{64}$/.test(key), '64文字の乱数');
+  var f = g.fileByName('ledger_key_muse_handoff.txt');
+  assert.strictEqual(f.content, key + '\n');
+  assert.strictEqual(f.parent, g.root.id, 'AI管理 直下');
+  assert.strictEqual(f.access, 'PRIVATE');
+  assert.ok(lines.join('\n').indexOf(key.slice(-4)) >= 0);
+  assert.ok(lines.join('\n').indexOf(key.slice(0, 8)) < 0, 'ログに鍵の頭は出ない');
+  assert.ok(!g.props.LEDGER_KEY_CLAUDE);
+  assert.strictEqual(c.olCheckWriter_('Muse', key), 'Muse');
+  assert.strictEqual(c.olCheckWriter_('Claude', key), '');
+  console.log = function () {};
+  assert.strictEqual(c.setupLedgerKeyMuse(), 'exists', '2回目は止める');
+  console.log = log;
+  assert.strictEqual(g.props.LEDGER_KEY_MUSE, key);
+  f.trashed = true;
+});
+ok('受け渡しファイルが残っていれば止める・AI管理 が共有されていればファイルをゴミ箱に入れ鍵は入れない', function () {
+  delete g.props.LEDGER_KEY_MUSE;
+  var log = console.log; console.log = function () {};
+  var old = g.addFile('ledger_key_muse_handoff.txt', 'x');
+  assert.strictEqual(c.setupLedgerKeyMuse(), 'file_exists');
+  assert.ok(!g.props.LEDGER_KEY_MUSE);
+  old.trashed = true;
+  g.root.shared = ['someone@example.test'];
+  assert.strictEqual(c.setupLedgerKeyMuse(), 'not_private');
+  g.root.shared = undefined;
+  console.log = log;
+  assert.ok(!g.props.LEDGER_KEY_MUSE);
+  var live = Object.keys(g.files).map(function (k) { return g.files[k]; }).filter(function (x) { return x.name === 'ledger_key_muse_handoff.txt' && !x.trashed; });
+  assert.strictEqual(live.length, 0);
+  g.props.LEDGER_KEY_MUSE = KEY_MUSE;
 });
 
 var dump = process.argv.indexOf('--dump');

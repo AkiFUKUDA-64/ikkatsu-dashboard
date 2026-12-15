@@ -6,6 +6,9 @@
 // ・実績 ops_observed.json（統合管理だけが書く）と dashboard_state.json は読むだけ
 // ・ops_view：台帳＋実績＋state を id でつないで返す。鮮度の判定（色）は画面で毎回計算する（ここでは保存も判定もしない）
 // ・hb_<id>.txt（AI管理/ops_hb）：1行目に「ISO時刻 ok」か「ISO時刻 ng 理由」。#059 の VM ハートビートと同じ書式
+//     hb_textbook（教科書読み取り.js）、hb_ai_tips（収集の aitc_context を受けたとき。14分以上あけて。API.js）
+// ・ops_view が呼ばれた回数を日ごと（JST）に数える（スクリプトプロパティ OPS_VIEW_COUNTS・7日より古い日は消す）。読むのは ops_view_counts
+// ・setupLedgerKeyMuse：エディタで本人が実行して LEDGER_KEY_MUSE を作る（すでにあれば止める）
 // ・ファイル ID はスクリプトプロパティ（OPS_LEDGER_FILE_ID・OPS_OBSERVED_FILE_ID・OPS_HB_FOLDER_ID）。無ければ AI管理 直下から名前で1つだけ探して覚える
 //   このファイルには ID・鍵を書かない
 // 使う共通の関数：AI_FOLDER_ID（API.js）、readState_（送信.js）、cached_／cacheDrop_（キャッシュ.js）、sha256Hex_（認証.js）、aitNowIso_（AI活用.js）
@@ -307,8 +310,9 @@ function ledgerReview(req) {
 
 // ---------- 重ねて見る ----------
 
-/** ops_view（画面）：台帳＋実績＋state を id でつないで返す。判定は画面で（ここでは色を決めない） */
+/** ops_view（画面）：台帳＋実績＋state を id でつないで返す。判定は画面で（ここでは色を決めない）。呼ばれた回数を日ごとに数える */
 function getOpsView() {
+  olCountView_();
   return cached_('ops_view', OL_VIEW_TTL_SEC, olBuildView_);
 }
 
@@ -383,6 +387,140 @@ function olHbFolder_() {
   var f = hits[0] || parent.createFolder(OL_HB_FOLDER_NAME);
   props.setProperty(OL_HB_PROP, f.getId());
   return f;
+}
+
+/** 前に書いてから min 分以上たっているときだけ hb_<id>.txt を「ISO時刻 ok」で上書きする（前に書いた時刻はスクリプトプロパティ OPS_HB_LAST_<ID>）。
+ *  AI活用の収集（VM）の aitc_context から呼ぶ（API.js）。失敗しても呼び手の処理は止めない */
+function opsHeartbeatEvery_(id, min) {
+  try {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(String(id))) return false;
+    var props = PropertiesService.getScriptProperties(), k = 'OPS_HB_LAST_' + String(id).toUpperCase();
+    var last = Number(props.getProperty(k)) || 0, now = Date.now();
+    if (last > now + 60000) last = 0;   // 先の時刻が入っていたら無いものとして扱う
+    if (now - last < min * 60000) return false;
+    if (!opsHeartbeat_(id, true)) return false;
+    props.setProperty(k, String(now));
+    return true;
+  } catch (e) {
+    console.error('hb_' + id + ' の間隔を確かめられませんでした: ' + (e && e.message || e));
+    return false;
+  }
+}
+
+// ---------- 台帳画面を開いた回数（ops_view） ----------
+// スクリプトプロパティ OPS_VIEW_COUNTS に {"YYYY-MM-DD"(JST): 回数} の JSON。7日より古い日（今日から8日前より前）は数えるときに消す
+
+var OL_VIEW_COUNT_PROP = 'OPS_VIEW_COUNTS';
+var OL_VIEW_COUNT_DAYS = 7;
+
+function olJstDay_(ms) { return Utilities.formatDate(new Date(ms), 'Asia/Tokyo', 'yyyy-MM-dd'); }
+
+/** 今日（JST）から何日前か（日付どうしの差） */
+function olDaysAgo_(today, d) { return Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(d + 'T00:00:00Z')) / 86400000); }
+
+/** 正しい日付で、今日から OL_VIEW_COUNT_DAYS 日前までの日だけ残す */
+function olCountKeep_(c, today) {
+  var out = {};
+  Object.keys(c || {}).forEach(function (d) {
+    var n = Number(c[d]);
+    if (!olIsDate_(d) || !(n > 0) || Math.floor(n) !== n) return;
+    var ago = olDaysAgo_(today, d);
+    if (ago >= 0 && ago <= OL_VIEW_COUNT_DAYS) out[d] = n;
+  });
+  return out;
+}
+
+function olCountRead_() {
+  var raw = PropertiesService.getScriptProperties().getProperty(OL_VIEW_COUNT_PROP), c;
+  try { c = JSON.parse(raw || '{}'); } catch (e) { c = {}; }
+  return c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+}
+
+/** ops_view が呼ばれたら今日（JST）の回数を1つ足す。ロックが取れないときは数えない（画面の表示は止めない） */
+function olCountView_() {
+  try {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(3000)) return false;
+    try {
+      var today = olJstDay_(Date.now()), c = olCountKeep_(olCountRead_(), today);
+      c[today] = (c[today] || 0) + 1;
+      PropertiesService.getScriptProperties().setProperty(OL_VIEW_COUNT_PROP, JSON.stringify(c));
+      return true;
+    } finally { lock.releaseLock(); }
+  } catch (e) {
+    console.error('ops_view の回数を数えられませんでした: ' + (e && e.message || e));
+    return false;
+  }
+}
+
+/** ops_view_counts（画面・読み取り）：今日から7日前までの日ごとの回数（無い日は0）。書かない */
+function opsViewCounts() {
+  var today = olJstDay_(Date.now()), c = olCountKeep_(olCountRead_(), today), days = [], total = 0;
+  for (var i = OL_VIEW_COUNT_DAYS; i >= 0; i--) {
+    var d = new Date(Date.parse(today + 'T00:00:00Z') - i * 86400000).toISOString().slice(0, 10);
+    days.push({ date: d, count: c[d] || 0 });
+    total += c[d] || 0;
+  }
+  return { today: today, days: days, total: total };
+}
+
+// ---------- 書き手の鍵（エディタで本人が実行） ----------
+
+var OL_MUSE_KEY_PROP = 'LEDGER_KEY_MUSE';
+var OL_MUSE_HANDOFF_NAME = 'ledger_key_muse_handoff.txt';
+
+/** ファイルを自分（持ち主）だけが読める状態か。リンク共有なし・持ち主のほかに編集者・閲覧者がいない（フォルダから受け継いだ共有も含む） */
+function olOnlyMe_(file) {
+  if (file.getSharingAccess() !== DriveApp.Access.PRIVATE) return false;
+  var owner = String(file.getOwner().getEmail() || '').toLowerCase(), others = 0;
+  file.getEditors().concat(file.getViewers()).forEach(function (u) {
+    if (String(u.getEmail() || '').toLowerCase() !== owner) others++;
+  });
+  return others === 0;
+}
+
+/**
+ * エディタで1回だけ実行：Muse が ledger_set に使う鍵を作る。
+ * ・Utilities で作ったランダムな値（64文字）をスクリプトプロパティ LEDGER_KEY_MUSE に入れ、同じ値を AI管理 直下の
+ *   ledger_key_muse_handoff.txt（自分だけが読める）に1つ置く。ログには最後の4文字だけ出す
+ * ・LEDGER_KEY_MUSE がもうある・受け渡しファイルがもうある・自分だけにできないときは何も変えずに止める
+ * ・LEDGER_KEY_CLAUDE は作らない
+ */
+function setupLedgerKeyMuse() {
+  var props = PropertiesService.getScriptProperties();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) { console.log('止めました: ほかの書き込みが終わらないため、何も変えていません'); return 'busy'; }
+  try {
+    if (props.getProperty(OL_MUSE_KEY_PROP)) {
+      console.log('止めました: ' + OL_MUSE_KEY_PROP + ' はもうあります（上書きしません。作り直すなら、先にプロパティを消してください）');
+      return 'exists';
+    }
+    var folder = DriveApp.getFolderById(AI_FOLDER_ID), it = folder.getFilesByName(OL_MUSE_HANDOFF_NAME);
+    while (it.hasNext()) {
+      if (!it.next().isTrashed()) {
+        console.log('止めました: AI管理 に ' + OL_MUSE_HANDOFF_NAME + ' がもうあります（古い受け渡しファイルを消してから実行してください）');
+        return 'file_exists';
+      }
+    }
+    var key = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('鍵を作れませんでした');
+    var file = folder.createFile(OL_MUSE_HANDOFF_NAME, key + '\n', 'text/plain');
+    var only = false;
+    try {
+      file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+      only = olOnlyMe_(file);
+    } catch (e) { only = false; }
+    if (!only) {
+      file.setTrashed(true);
+      console.log('止めました: 受け渡しファイルを自分だけが読める状態にできませんでした（AI管理 が共有されているかもしれません）。ファイルはゴミ箱に入れ、鍵は入れていません');
+      return 'not_private';
+    }
+    try { props.setProperty(OL_MUSE_KEY_PROP, key); }
+    catch (e2) { file.setTrashed(true); throw e2; }
+    console.log('OK: ' + OL_MUSE_KEY_PROP + ' を入れ、AI管理/' + OL_MUSE_HANDOFF_NAME + '（自分だけ）に置きました。鍵の最後の4文字 …' + key.slice(-4) +
+      '。Muse に渡したら、受け渡しファイルは消してください');
+    return 'ok';
+  } finally { lock.releaseLock(); }
 }
 
 // ---------- エディタで確かめる（読むだけ） ----------

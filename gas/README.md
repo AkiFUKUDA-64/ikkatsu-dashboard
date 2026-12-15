@@ -11,7 +11,8 @@ API の本体はこのリポジトリには無く、Google Drive の Apps Script
 
 ```js
   // 運用台帳（運用台帳.js）：台帳＋実績＋state をつないだ表示・台帳そのもの・本人の「確認した」
-  ops_view: function () { return getOpsView(); },
+  ops_view: function () { return getOpsView(); },   // 呼ばれた回数を日ごと（JST）に数える
+  ops_view_counts: function () { return opsViewCounts(); },   // 台帳画面を開いた回数（直近の日ごと）
   ledger_get: function () { return ledgerGet(); },
   ledger_review: function (p) { return ledgerReview(p); },
 ```
@@ -45,14 +46,37 @@ function textbookRun() {
 }
 ```
 
+## 4b. API.js の aitc_* の入口（AI活用の収集の動いた記録 hb_ai_tips）
+
+収集（VM の collector.py）は cron の tick（15分ごと）のたびに最初に `aitc_context` を呼ぶので、それを受けたときに書く（14分以上あけて）。
+
+```js
+      try {
+        var cdata = AITC_ACTIONS[body.action](params);
+        if (body.action === 'aitc_context') opsHeartbeatEvery_('ai_tips', 14);
+        return json_({ ok: true, data: cdata });
+      }
+```
+
+## 4c. 振り分け.js の routing_log（議題#060 で項目を3つ足した）
+
+新しい行には `ledger_rev`（書く直前に読んだ台帳の rev。無い・読めなければ null）・`app_version`（画面が送る `appVersion`。`v` と数字だけ、ほかは null）・`project_id`（今は常に null）が入る。前からある行は書き換えない。
+
 ## 5. スクリプトプロパティ
 
 | 名前 | 中身 | 必須 |
 |---|---|---|
-| `LEDGER_KEY_MUSE` | Muse が ledger_set に使う鍵（32文字以上の乱数） | 書くなら |
+| `LEDGER_KEY_MUSE` | Muse が ledger_set に使う鍵（32文字以上の乱数）。エディタで `setupLedgerKeyMuse` を実行して作る（下） | 書くなら |
+| `OPS_HB_LAST_AI_TIPS` | hb_ai_tips を最後に書いた時刻（ミリ秒）。API が書く | いいえ |
+| `OPS_VIEW_COUNTS` | ops_view の日ごとの回数 `{"YYYY-MM-DD": 回数}`（JST・7日より古い日は消す）。API が書く | いいえ |
 | `LEDGER_KEY_CLAUDE` | Claude が ledger_set に使う鍵（32文字以上の乱数） | 書くなら |
 | `LEDGER_WRITERS` | 書き手の一覧。無ければ `Muse,Claude` | いいえ |
 | `OPS_LEDGER_FILE_ID` / `OPS_OBSERVED_FILE_ID` / `OPS_HB_FOLDER_ID` | 無ければ AI管理 直下から名前で1つだけ探して覚える | いいえ |
+
+## Muse の鍵の作り方（本人がエディタで）
+
+エディタで `setupLedgerKeyMuse` を1回実行する。ランダムな64文字を `LEDGER_KEY_MUSE` に入れ、同じ値を AI管理 直下の `ledger_key_muse_handoff.txt`（自分だけが読める）に置く。ログには最後の4文字だけ出る。
+すでに `LEDGER_KEY_MUSE` がある・受け渡しファイルが残っている・ファイルを自分だけにできない（AI管理 が共有されている）ときは何も変えずに止まる。Muse に渡したら受け渡しファイルは消す。`LEDGER_KEY_CLAUDE` は作らない。
 
 ## 書き手からの呼び方（Muse・Claude）
 
@@ -69,4 +93,4 @@ function textbookRun() {
 ## 確かめ方
 
 - エディタで `testOpsViewRead` を実行（読むだけ。何も書かない）。
-- `node tests/ledger_test.js`：偽の Drive で ledger_set／ledger_review／ops_view／hb を試す（本物の Drive には触らない）。
+- `node tests/ledger_test.js`：偽の Drive で ledger_set／ledger_review／ops_view／hb（textbook・ai_tips）／ops_view の回数／setupLedgerKeyMuse を試す（本物の Drive・プロパティには触らない）。

@@ -26,11 +26,19 @@ function makeGas() {
       getId: function () { return id; }, getName: function () { return f.name; }, isTrashed: function () { return f.trashed; },
       getLastUpdated: function () { return f.updated; },
       getBlob: function () { return { getDataAsString: function () { return f.content; } }; },
-      setContent: function (c) { f.content = String(c); f.updated = new Date(); f.writes++; }
+      setContent: function (c) { f.content = String(c); f.updated = new Date(); f.writes++; },
+      // 共有（偽）：持ち主は me。shared のあるフォルダに置いたファイルは、その共有を受け継ぐ
+      access: 'PRIVATE', shared: (folders[parent] && folders[parent].shared) || [],
+      setSharing: function (a) { f.access = a; }, getSharingAccess: function () { return f.access; },
+      getOwner: function () { return user('me@example.test'); },
+      getEditors: function () { return [user('me@example.test')].concat(f.shared.map(user)); },
+      getViewers: function () { return []; },
+      setTrashed: function (t) { f.trashed = !!t; }
     };
     files[id] = f;
     return f;
   }
+  function user(email) { return { getEmail: function () { return email; } }; }
   function iter(list) { var i = 0; return { hasNext: function () { return i < list.length; }, next: function () { return list[i++]; } }; }
 
   var root = mkFolder('AI管理', null);
@@ -51,14 +59,15 @@ function makeGas() {
     console: console, JSON: JSON, Date: Date, Math: Math, Object: Object, Array: Array, String: String, Number: Number, RegExp: RegExp, Error: Error, isNaN: isNaN, isFinite: isFinite,
     DriveApp: {
       getFileById: function (id) { if (!files[id]) throw new Error('no file ' + id); return files[id]; },
-      getFolderById: function (id) { if (!folders[id]) throw new Error('no folder ' + id); return folders[id]; }
+      getFolderById: function (id) { if (!folders[id]) throw new Error('no folder ' + id); return folders[id]; },
+      Access: { PRIVATE: 'PRIVATE', ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { NONE: 'NONE', VIEW: 'VIEW' }
     },
     PropertiesService: { getScriptProperties: function () { return {
       getProperty: function (k) { return Object.prototype.hasOwnProperty.call(props, k) ? props[k] : null; },
       setProperty: function (k, v) { props[k] = String(v); },
       deleteProperty: function (k) { delete props[k]; }
     }; } },
-    LockService: { getScriptLock: function () { return { tryLock: function () { return true; }, releaseLock: function () {} }; } },
+    LockService: { getScriptLock: function () { return { tryLock: function () { return !ctx.__lockBusy; }, releaseLock: function () {} }; } },
     CacheService: { getScriptCache: function () { return {
       get: function (k) { return Object.prototype.hasOwnProperty.call(cache, k) ? cache[k] : null; },
       put: function (k, v) { cache[k] = v; },
@@ -66,6 +75,7 @@ function makeGas() {
     }; } },
     Utilities: {
       formatDate: formatDate,
+      getUuid: function () { return crypto.randomUUID(); },
       DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
       computeDigest: function (alg, s) { return Array.prototype.map.call(crypto.createHash('sha256').update(String(s), 'utf8').digest(), function (b) { return b > 127 ? b - 256 : b; }); }
     },

@@ -238,7 +238,8 @@
       id: newId(), type: r.type, weight: r.weight, today: st.today, fixed: st.fixed,
       primary: c.primary.name, picked: picked, pick: st.pick,
       reasons: differs ? st.reasons.slice() : [], note: differs ? String(st.note || '').trim().slice(0, NOTE_MAX) : '',
-      rulesVersion: data && data.version != null ? String(data.version) : ''
+      rulesVersion: data && data.version != null ? String(data.version) : '',
+      appVersion: typeof APP_VERSION === 'string' ? APP_VERSION : ''   // 画面の版（台帳 rev は API が書くときに付ける）
     };
     var mine = ++seq;
     logMsg('記録を送っています…');
