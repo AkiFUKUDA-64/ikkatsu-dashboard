@@ -504,11 +504,25 @@
   function fillThumbs(box) {
     if (!box || !box.querySelectorAll) return;
     box.querySelectorAll('.tb-fail-img').forEach(function (el) {
-      Thumbs.get(el.dataset.job, Number(el.dataset.n)).then(function (u) {
+      var job = el.dataset.job, n = Number(el.dataset.n);
+      Thumbs.get(job, n).then(function (u) { return u || thumbFromApi(job, n); }).then(function (u) {
         if (u) el.innerHTML = '<img src="' + u + '" alt="' + e(el.dataset.n) + '枚目の写真">';
         else { el.classList.add('none'); el.textContent = '写真なし'; el.title = 'この写真はこの端末に残っていません（別の端末で送った・30日より前など）'; }
       });
     });
+  }
+  /** この端末に控えが無い写真：API（tb_thumb）から Drive の小さい版をもらい、縮めて控えに入れる。同じ写真は同時に1回だけ聞く */
+  var thumbAsk = {};
+  function thumbFromApi(job, n) {
+    var k = job + '|' + n;
+    if (thumbAsk[k]) return thumbAsk[k];
+    var pr = api('tb_thumb', { jobId: job, n: n }).then(function (r) {
+      if (!r || !r.ok || !r.image) return null;
+      return smallJpeg(r.image).then(function (u) { u = u || r.image; Thumbs.put(job, n, u); return u; });
+    }, function () { return null; });
+    thumbAsk[k] = pr;
+    pr.then(function () { delete thumbAsk[k]; });
+    return pr;
   }
   /** 切り出した順番の言い方（14 → 「14枚目」。教科書のページ番号が分かっていれば「14枚目（p.148）」） */
   function nthLabel(n, pageNo) { return n + '枚目' + (pageNo ? '（p.' + e(pageNo) + '）' : ''); }
@@ -700,7 +714,7 @@
     return F.toGray(d, cv.width, cv.height);
   }
 
-  // ---- 診断：動きの大きさのグラフと数値（端末の中で表示するだけ。どこにも送らない）
+  // ---- 診断：動きの大きさのグラフと数値（送るとき、数値の文字だけ tb_start の diag で渡し、ジョブのフォルダの 診断.txt に残る）
   function r1(x) { return Math.round(x * 10) / 10; }
   function buildDbg(samples, r) {
     r = r || F.pickPages(samples);
@@ -784,6 +798,17 @@
     c.setLineDash([]);
     r.pages.forEach(function (p) { tri(p.t, '#1e9e4a', true); });
     d.r59.pages.forEach(function (p) { tri(p.t, '#2f6fdb', false); });
+  }
+  /** 送るときに API に渡す診断の文字（見出し・数値・送ったページ）。診断が無ければ '' */
+  function diagForSend(list) {
+    var d = st && st.dbgData;
+    if (!d || !d.text) return '';
+    var off = [];
+    st.pages.forEach(function (p, i) { if (!p.keep) off.push((i + 1) + '（' + r1(p.t) + '秒）'); });
+    return [d.head, d.text,
+      '送ったページ: ' + list.length + '枚（1枚目から順に ' + list.map(function (p) { return r1(p.t); }).join(' ') + ' 秒）',
+      '見直しで外したページ: ' + (off.length ? off.join(' ') : 'なし'),
+      '教科: ' + st.subject + '・送った日時: ' + new Date().toISOString()].join('\n');
   }
   function copyDbg() {
     var ta = $('tbDbgText');
@@ -975,7 +1000,9 @@
     wakeOn();
     var h0 = hides, me = st;
     $('tbSend').disabled = true; $('tbRotate').disabled = true;
-    var start = st.jobId ? Promise.resolve({ ok: true, jobId: st.jobId }) : api('tb_start', { subject: st.subject, count: list.length });
+    var sp = { subject: st.subject, count: list.length }, dg = diagForSend(list);
+    if (dg) sp.diag = dg;   // 診断の文字（保存に失敗しても API は開始を止めない）
+    var start = st.jobId ? Promise.resolve({ ok: true, jobId: st.jobId }) : api('tb_start', sp);
     start.then(function (r) {
       if (!r.ok) throw new Error(r.error);
       st.jobId = r.jobId; st.next = st.next || 1;
@@ -1049,7 +1076,8 @@
       var dups = (j.dups || []).length ? '<div class="muted">同じページ番号が2枚以上：' + j.dups.map(function (x) { return 'p.' + e(x); }).join('・') + '（よく読めている方を使いました）</div>' : '';
       fails += missHtml + dups;
       return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
-        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails + '</div>';
+        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails +
+        '<div class="tb-diagrec" data-job="' + e(j.id) + '"><button type="button" class="btn secondary small" data-act="diag">診断を見る</button><div class="tb-diagrec-body hidden"></div></div></div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
   /** 失敗した写真の一覧（failedDetail があればそれ。ページ番号 pageNumber が分かっていれば付いてくる） */
@@ -1121,7 +1149,35 @@
       if (!err.auth) rowMsg(x.row, '送れませんでした: ' + err.message, 'error');
     });
   }
+  /** 「診断を見る」：そのジョブの 診断.txt を読んで出す（もう一度押すと閉じる）。記録が無ければそう言う */
+  function onDiagClick(b) {
+    var wrap = b.closest('.tb-diagrec'), body = wrap.querySelector('.tb-diagrec-body');
+    if (!body.classList.contains('hidden')) { body.classList.add('hidden'); b.textContent = '診断を見る'; return; }
+    b.disabled = true; body.classList.remove('hidden'); body.className = 'tb-diagrec-body muted'; body.textContent = '読んでいます…';
+    api('tb_diag', { jobId: wrap.dataset.job }).then(function (r) {
+      b.disabled = false; b.textContent = '診断を閉じる';
+      if (!r || !r.ok) throw new Error(r && r.error || '読めませんでした');
+      if (!r.text) { body.className = 'tb-diagrec-body muted'; body.textContent = '診断の記録はありません'; return; }
+      body.className = 'tb-diagrec-body';
+      body.innerHTML = '<textarea class="tb-dbg-text" readonly></textarea><button type="button" class="btn secondary small" data-act="diagcopy">数値をコピー</button>';
+      body.querySelector('textarea').value = r.text;
+    }).catch(function (err) {
+      b.disabled = false; b.textContent = '診断を見る';
+      if (!err.auth) { body.className = 'tb-diagrec-body error'; body.textContent = '診断を読めませんでした: ' + err.message; }
+    });
+  }
+  function copyText(ta, btn) {
+    var done = function () { btn.textContent = 'コピーしました'; setTimeout(function () { btn.textContent = '数値をコピー'; }, 2000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); });
+    else { ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} }
+  }
   function onFailClick(ev) {
+    var d = ev.target.closest && ev.target.closest('.tb-diagrec button');
+    if (d) {
+      if (d.dataset.act === 'diagcopy') copyText(d.closest('.tb-diagrec').querySelector('textarea'), d);
+      else onDiagClick(d);
+      return;
+    }
     var b = ev.target.closest && ev.target.closest('.tb-fail button');
     if (!b) return;
     var row = b.closest('.tb-fail'), jobId = row.dataset.job, n = Number(row.dataset.n);

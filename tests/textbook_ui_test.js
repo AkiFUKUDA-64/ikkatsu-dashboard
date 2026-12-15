@@ -5,6 +5,7 @@
 // ・ページ数が多すぎる → 「あと N 枚足りません」
 // ・見直し画面で「この数で切り出し直す」→ 動画を頭から見直さず、その数に
 // ・切り出し直しを「やめる」→ 前のページのまま
+// ・最近の読み取り：写真の控えが無ければ tb_thumb・「診断を見る」（tb_diag）・送るとき診断を tb_start に渡す
 // ・最近の読み取り：失敗は「14枚目」（p14 と言わない）・写真の控え（送った端末だけ）・もう一度読ませる／撮り直すは前と同じ API
 'use strict';
 var fs = require('fs');
@@ -79,7 +80,7 @@ function makeEnv(opt) {
   };
   var apiCalls = [], apiLog = [];
   var win = {
-    document: document, navigator: { userAgent: 'node-test' }, devicePixelRatio: 1, APP_VERSION: 'v61',
+    document: document, navigator: { userAgent: 'node-test' }, devicePixelRatio: 1, APP_VERSION: 'v62',
     URL: { createObjectURL: function () { return 'blob:x'; }, revokeObjectURL: function () {} },
     setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise, Uint8Array: Uint8Array, Uint8ClampedArray: Uint8ClampedArray, Float64Array: Float64Array,
     Math: Math, Object: Object, Array: Array, String: String, Number: Number, Error: Error, isFinite: isFinite, parseInt: parseInt, JSON: JSON, Infinity: Infinity,
@@ -274,7 +275,7 @@ ok('「もう一度読ませる」「撮り直す」：前と同じ API・同じ
   function click(act) {
     var msgEl = { className: '', textContent: '' }, btn = { dataset: { act: act }, disabled: false };
     var row = { dataset: { job: 'J1', n: '14' }, querySelector: function () { return msgEl; }, querySelectorAll: function () { return [btn]; } };
-    btn.closest = function (sel) { return sel === '.tb-fail' ? row : btn; };
+    btn.closest = function (sel) { return sel === '.tb-fail' ? row : sel === '.tb-fail button' ? btn : null; };
     env.listeners.click.forEach(function (f) { f({ target: btn }); });
     return msgEl;
   }
@@ -298,6 +299,119 @@ ok('「もう一度読ませる」「撮り直す」：前と同じ API・同じ
     }).then(function () {
       assert.ok(/alt="14枚目の写真"/.test(box._imgs[0].innerHTML), '撮り直した写真が控えになる');
     });
+  });
+});
+ok('この端末に控えが無い写真は API（tb_thumb）から取り、控えに入れる（2回目は API を呼ばない）。取れなければ「写真なし」', function () {
+  var list = { jobs: [failJob('OLDJOB', [{ n: 14 }, { n: 32 }])], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_list') return list;
+    if (n === 'tb_thumb') return p.n === 14 ? { ok: true, image: 'data:image/png;base64,UE5H', thumb: true } : { ok: true, image: null };
+  } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    assert.ok(/^<img src="data:image\/jpeg;base64,[^"]*" alt="14枚目の写真">$/.test(box._imgs[0].innerHTML), box._imgs[0].innerHTML);
+    assert.strictEqual(box._imgs[1].textContent, '写真なし');
+    var asked = env.apiLog.filter(function (x) { return x[0] === 'tb_thumb'; }).map(function (x) { return x[1].jobId + '|' + x[1].n; });
+    assert.strictEqual(asked.sort().join(','), 'OLDJOB|14,OLDJOB|32');
+    env.win.Textbook.open();
+    return tick();
+  }).then(function () {
+    var asked = env.apiLog.filter(function (x) { return x[0] === 'tb_thumb'; }).map(function (x) { return x[1].n; });
+    assert.strictEqual(asked.join(','), '14,32,32', '14枚目は控えから（もう聞かない）');
+    assert.ok(/alt="14枚目の写真"/.test(box._imgs[0].innerHTML));
+  });
+});
+ok('tb_thumb が無い古い API・通信の失敗でも「写真なし」で止まらない', function () {
+  var list = { jobs: [failJob('J1', [{ n: 3 }])], checkedAt: '' };
+  env = makeEnv({ api: function (n) {
+    if (n === 'tb_list') return list;
+    if (n === 'tb_thumb') return { ok: false, error: '知らない action' };
+  } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () { assert.strictEqual(box._imgs[0].textContent, '写真なし'); });
+});
+ok('送るとき、診断の文字（ページ数の指定・選んだ区切り・送ったページ・外したページ）を tb_start に渡す', function () {
+  env = makeEnv({ api: function (n) {
+    if (n === 'tb_start') return { ok: true, jobId: 'JD' };
+    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+  } });
+  return pick(env, 8).then(function () {
+    var $ = env.$, dbg = $('tbDbgText').value;
+    assert.ok(dbg.length > 100);
+    $('tbSend').onclick();
+    return tick(200).then(function () {
+      var st = env.apiLog.filter(function (x) { return x[0] === 'tb_start'; });
+      assert.strictEqual(st.length, 1);
+      var d = st[0][1].diag;
+      assert.strictEqual(st[0][1].count, 8); assert.strictEqual(st[0][1].subject, '数学');
+      assert.ok(typeof d === 'string' && d.indexOf(dbg) >= 0, '画面の数値そのものが入っている');
+      assert.ok(/^ページ数 v6\d：8（指定 8）/.test(d), d.split('\n')[0]);
+      assert.ok(/ページ数の指定: 8 → 区切り 7 か所を選ぶ／選べた 7/.test(d));
+      assert.ok(/\n区切り 7/.test(d));
+      assert.ok(/送ったページ: 8枚（1枚目から順に [\d. ]+ 秒）/.test(d));
+      assert.ok(/見直しで外したページ: なし/.test(d));
+    });
+  });
+});
+ok('外したページも診断に書く（送るのは残したページだけ）', function () {
+  env = makeEnv({ api: function (n) {
+    if (n === 'tb_start') return { ok: true, jobId: 'JE' };
+    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+  } });
+  var btns = [];
+  env.$('tbGrid').querySelectorAll = function () { btns = [0, 1, 2, 3, 4, 5, 6, 7].map(function (i) { return { dataset: { i: String(i) } }; }); return btns; };
+  return pick(env, 8).then(function () {
+    btns[1].onclick();   // 2枚目を外す
+    assert.strictEqual(count(env), 7);
+    env.$('tbSend').onclick();
+    return tick(200);
+  }).then(function () {
+    var st = env.apiLog.filter(function (x) { return x[0] === 'tb_start'; })[0][1], d = st.diag;
+    assert.strictEqual(st.count, 7);
+    assert.ok(/送ったページ: 7枚/.test(d), d.slice(-300));
+    assert.ok(/見直しで外したページ: 2（[\d.]+秒）/.test(d), d.slice(-300));
+    assert.strictEqual(env.apiLog.filter(function (x) { return x[0] === 'tb_page'; }).length, 7);
+  });
+});
+ok('「診断を見る」：記録があれば文字とコピー、無ければ「診断の記録はありません」。もう一度押すと閉じる', function () {
+  var list = { jobs: [failJob('JA', []), failJob('JB', [])], checkedAt: '' };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_list') return list;
+    if (n === 'tb_diag') return { ok: true, text: p.jobId === 'JA' ? '教科書読み取りの診断 v61\nページ数の指定: 30' : null };
+  } });
+  var box = jobsBox(env);
+  function fakeRec(job) {
+    var ta = { value: '', focus: function () {}, select: function () {} }, copyBtn = { dataset: { act: 'diagcopy' }, textContent: '数値をコピー' };
+    var body = { className: 'tb-diagrec-body hidden', textContent: '', innerHTML: '', classList: { contains: function (c) { return body.className.split(' ').indexOf(c) >= 0; }, add: function (c) { body.className += ' ' + c; }, remove: function (c) { body.className = body.className.split(' ').filter(function (x) { return x !== c; }).join(' '); } },
+      querySelector: function () { return ta; } };
+    var wrap = { dataset: { job: job }, querySelector: function (s) { return s === 'textarea' ? ta : body; } };
+    var btn = { dataset: { act: 'diag' }, textContent: '診断を見る', disabled: false, closest: function (s) { return s === '.tb-diagrec button' ? btn : wrap; } };
+    copyBtn.closest = function (s) { return s === '.tb-diagrec button' ? copyBtn : wrap; };
+    return { btn: btn, body: body, ta: ta, copyBtn: copyBtn };
+  }
+  function click(target) { env.listeners.click.forEach(function (f) { f({ target: target }); }); }
+  var a = fakeRec('JA'), b = fakeRec('JB'), copied = [];
+  env.win.navigator.clipboard = { writeText: function (t) { copied.push(t); return Promise.resolve(); } };
+  return loadList(env).then(function () {
+    assert.strictEqual((box.innerHTML.match(/data-act="diag">診断を見る</g) || []).length, 2, '各ジョブに「診断を見る」');
+    click(a.btn); click(b.btn);
+    assert.strictEqual(a.body.textContent, '読んでいます…');
+    return tick();
+  }).then(function () {
+    assert.strictEqual(a.ta.value, '教科書読み取りの診断 v61\nページ数の指定: 30');
+    assert.ok(/data-act="diagcopy"/.test(a.body.innerHTML));
+    assert.strictEqual(b.body.textContent, '診断の記録はありません');
+    click(a.copyBtn);
+    return tick();
+  }).then(function () {
+    assert.strictEqual(copied[0], '教科書読み取りの診断 v61\nページ数の指定: 30');
+    assert.strictEqual(a.copyBtn.textContent, 'コピーしました');
+    click(a.btn);
+    assert.ok(a.body.classList.contains('hidden'), 'もう一度押すと閉じる');
+    assert.strictEqual(a.btn.textContent, '診断を見る');
+    var asked = env.apiLog.filter(function (x) { return x[0] === 'tb_diag'; }).map(function (x) { return x[1].jobId; });
+    assert.strictEqual(asked.join(','), 'JA,JB');
+    assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_retry' || x[0] === 'tb_retake'; }), '直すボタンは押されていない');
   });
 });
 if (process.env.FAKE_IDB) {

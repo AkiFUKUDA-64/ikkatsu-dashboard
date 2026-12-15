@@ -720,3 +720,7 @@ a.se-name { color: #0071e3; text-decoration: none; }
 .ol-sum { font-size: 13px; line-height: 1.6; margin-bottom: 4px; }
 .ol-errd { font-size: 13px; margin-top: 4px; }
 .ol-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.tb-diagrec { margin-top: 8px; }
+.tb-diagrec > .btn { margin: 0; }
+.tb-diagrec-body { margin-top: 6px; font-size: 13px; }
+.tb-diagrec-body .tb-dbg-text { margin-bottom: 6px; }
