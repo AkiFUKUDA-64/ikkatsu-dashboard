@@ -12,25 +12,25 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=55">
+  <link rel="stylesheet" href="css/app.css?v=56">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=55"></script>
-  <script src="js/api.js?v=55"></script>
-  <script src="js/auth.js?v=55"></script>
-  <script src="js/app.js?v=55"></script>
-  <script src="js/camera.js?v=55"></script>
-  <script src="js/scores.js?v=55"></script>
-  <script src="js/jump.js?v=55"></script>
-  <script src="js/update.js?v=55"></script>
-  <script src="js/mdview.js?v=55"></script>
-  <script src="js/aitips.js?v=55"></script>
-  <script src="js/inbox.js?v=55"></script>
-  <script src="js/sweepposts.js?v=55"></script>
-  <script src="js/textbook.js?v=55"></script>
-  <script src="js/sweepentries.js?v=55"></script>
-  <script src="js/route.js?v=55"></script>
-  <script src="js/notes.js?v=55" defer></script>
-  <script src="js/dash.js?v=55" defer></script>
+  <script src="config.js?v=56"></script>
+  <script src="js/api.js?v=56"></script>
+  <script src="js/auth.js?v=56"></script>
+  <script src="js/app.js?v=56"></script>
+  <script src="js/camera.js?v=56"></script>
+  <script src="js/scores.js?v=56"></script>
+  <script src="js/jump.js?v=56"></script>
+  <script src="js/update.js?v=56"></script>
+  <script src="js/mdview.js?v=56"></script>
+  <script src="js/aitips.js?v=56"></script>
+  <script src="js/inbox.js?v=56"></script>
+  <script src="js/sweepposts.js?v=56"></script>
+  <script src="js/textbook.js?v=56"></script>
+  <script src="js/sweepentries.js?v=56"></script>
+  <script src="js/route.js?v=56"></script>
+  <script src="js/notes.js?v=56" defer></script>
+  <script src="js/dash.js?v=56" defer></script>
 </head>
 <body>
 <header>
@@ -307,10 +307,10 @@
     </section>
   </div>
 
-  <!-- 振り分け（議題#058 Phase1・js/route.js）。読み取り専用：提案を出すだけで、担当は本人が選ぶ -->
+  <!-- 振り分け（議題#058・js/route.js）。規則表は Drive が正本（API の routing_rules）。提案を出すだけで、担当は本人が選ぶ。コピーした回だけ記録 -->
   <div id="routePage" class="hidden">
-    <section class="rt-card">
-      <h2>振り分け <span class="rt-pill prop">読み取り専用</span></h2>
+    <section class="card">
+      <h2>振り分け <span class="badge">提案だけ</span></h2>
       <div class="rt-lbl">種別</div>
       <div id="rtTypes" class="rt-chips"></div>
       <div class="rt-lbl">重さ</div>
@@ -319,8 +319,12 @@
       <label class="rt-check"><input type="checkbox" id="rtToday"><span><b>today</b>　<span id="rtTodayWhen">期限が今日中</span></span></label>
       <label class="rt-check"><input type="checkbox" id="rtFixed"><span><b>fixed_context</b>　<span id="rtFixedWhen">固定文脈あり</span></span></label>
     </section>
-    <section class="rt-card" id="rtResult"></section>
-    <p id="rtNote" class="rt-foot"></p>
+    <section class="card" id="rtResult"></section>
+    <section class="card">
+      <div id="rtSummary" class="muted rt-sum"></div>
+      <div id="rtNote" class="muted rt-sum"></div>
+      <button id="rtReload" class="btn secondary">更新</button>
+    </section>
   </div>
 
   <div id="devPage" class="hidden">

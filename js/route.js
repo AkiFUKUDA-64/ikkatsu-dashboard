@@ -1,12 +1,16 @@
-// 振り分け（議題#058 Phase1）：種別×重さ＋上書きチェックから、担当の「提案」を出すだけの読み取り専用カード。
-// ・規則の正本は data/routing_rules.json（この画面は読むだけ。書き込み・自動起動・ログは無し）
+// 振り分け（議題#058）：種別×重さ＋上書きチェックから、担当の「提案」を出すカード。
+// ・規則表の正本は Drive（一括管理API の routing_rules が読んで返す。API 側で数分覚える。「更新」で読み直し）
+//   読めない・壊れているときは古い規則で出さず「規則が読めません」。この端末には規則を覚えない
 // ・担当は自動で決めない。第一担当／代替担当のどちらかを本人がタップして選ぶと、コピーできるようになる
-// ・依頼内容の欄はこの端末の画面の中だけ（保存も送信もしない）
+// ・コピーを押した回だけ、API（routing_log）で記録を1行送る。選ぶだけでは送らない。送れなくてもコピーは止めない
+// ・第一担当と違う担当を選んだときだけ理由欄（ボタン3つ＋自由記入100字まで・空でもよい）
+// ・依頼内容の欄はこの端末の画面の中だけ（保存も送信もしない。記録にも入れない）
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var RULES_URL = 'data/routing_rules.json?v=' + String(APP_VERSION).replace(/^v/, '');
-  var data = null, loading = null;
-  var st = { type: '', weight: '', today: false, fixed: false, pick: '' };   // pick: 'primary' | 'alt' | ''
+  var REASONS = ['上限が近い', '前の流れがある', '得意な方に回す'];
+  var NOTE_MAX = 100;
+  var data = null, seq = 0;
+  var st = { type: '', weight: '', today: false, fixed: false, pick: '', reasons: [], note: '' };   // pick: 'primary' | 'alt' | ''
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -14,24 +18,15 @@
     });
   }
 
-  function load() {
-    if (data) return Promise.resolve(data);
-    if (loading) return loading;
-    loading = fetch(RULES_URL, { cache: 'no-cache' }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function (j) {
-      // 同じ種別×重さが2件以上あれば先の1件だけ使う
-      var seen = {};
-      j.rules = (j.rules || []).filter(function (r) {
-        var k = r.type + '|' + r.weight;
-        if (seen[k]) return false;
-        seen[k] = true; return true;
-      });
-      data = j; return j;
+  function prep(j) {
+    // 同じ種別×重さが2件以上あれば先の1件だけ使う
+    var seen = {};
+    j.rules = (j.rules || []).filter(function (r) {
+      var k = r.type + '|' + r.weight;
+      if (seen[k]) return false;
+      seen[k] = true; return true;
     });
-    loading.catch(function () { loading = null; });
-    return loading;
+    return j;
   }
 
   function findRule() {
@@ -69,6 +64,8 @@
     return { prompt: /プロンプト/.test(h), agenda: /議題/.test(h), relay: /リレー/.test(h) };
   }
 
+  function resetPick() { st.pick = ''; st.reasons = []; st.note = ''; }
+
   // ---- 入力欄 ----
   function renderInputs() {
     var types = data.inputs.task_type, weights = data.inputs.weight;
@@ -76,16 +73,16 @@
       return '<button type="button" class="rt-chip' + (st.type === t ? ' on' : '') + '" data-t="' + esc(t) + '" aria-pressed="' + (st.type === t) + '">' + esc(t) + '</button>';
     }).join('');
     $('rtWeights').innerHTML = weights.map(function (w) {
-      return '<button type="button" class="rt-seg' + (st.weight === w ? ' on' : '') + '" data-w="' + esc(w) + '" aria-pressed="' + (st.weight === w) + '">' + esc(w) + '</button>';
+      return '<button type="button" class="rt-chip rt-seg' + (st.weight === w ? ' on' : '') + '" data-w="' + esc(w) + '" aria-pressed="' + (st.weight === w) + '">' + esc(w) + '</button>';
     }).join('');
     var t = overrideRule('today'), f = overrideRule('fixed_context');
     $('rtTodayWhen').textContent = t ? t.when : '期限が今日中';
     $('rtFixedWhen').textContent = f ? f.when : '固定文脈あり';
     $('rtTypes').querySelectorAll('[data-t]').forEach(function (b) {
-      b.onclick = function () { st.type = b.dataset.t; st.pick = ''; renderInputs(); renderResult(); };
+      b.onclick = function () { st.type = b.dataset.t; resetPick(); renderInputs(); renderResult(); };
     });
     $('rtWeights').querySelectorAll('[data-w]').forEach(function (b) {
-      b.onclick = function () { st.weight = b.dataset.w; st.pick = ''; renderInputs(); renderResult(); };
+      b.onclick = function () { st.weight = b.dataset.w; resetPick(); renderInputs(); renderResult(); };
     });
   }
 
@@ -93,58 +90,91 @@
   function renderResult() {
     var box = $('rtResult'), r = findRule();
     if (!r) {
-      box.innerHTML = '<div class="rt-empty">' + (st.type || st.weight ? (st.type ? '重さ' : '種別') + 'も選ぶと提案が出ます' : '種別と重さを選ぶと、担当の提案が出ます') + '</div>';
+      box.innerHTML = '<div class="muted rt-empty">' + (st.type || st.weight ? (st.type ? '重さ' : '種別') + 'も選ぶと提案が出ます' : '種別と重さを選ぶと、担当の提案が出ます') + '</div>';
       return;
     }
     var c = candidates(r), k = handoffKinds(r.handoff);
     var cand = function (key, label, o) {
       var on = st.pick === key;
       return '<button type="button" class="rt-cand' + (on ? ' on' : '') + '" data-pick="' + key + '" aria-pressed="' + on + '">' +
-        '<span class="rt-cl">' + label + (on ? '<span class="rt-pill pick">選択中</span>' : '') + (o.from ? '<span class="rt-pill ovr">上書き</span>' : '') + '</span>' +
+        '<span class="rt-cl">' + label + (on ? '<span class="badge rt-pick">選択中</span>' : '') + (o.from ? '<span class="badge">上書き</span>' : '') + '</span>' +
         '<span class="rt-cn">' + esc(o.name) + '</span>' +
-        (o.from ? '<span class="rt-cf">' + esc(o.from) + '</span>' : '') +
+        (o.from ? '<span class="rt-cf muted">' + esc(o.from) + '</span>' : '') +
         '</button>';
     };
     var notes = [];
-    if (r.caution) notes.push('<div class="rt-note"><span class="rt-pill warn">注意</span>' + esc(r.caution) + '</div>');
+    if (r.caution) notes.push('<div class="rt-note"><span class="badge rt-warn">注意</span><span>' + esc(r.caution) + '</span></div>');
     if (st.today) {
       var t = overrideRule('today');
-      notes.push('<div class="rt-note"><span class="rt-pill ovr">今日中</span>' + esc(t ? t.effect : '') + '</div>');
+      notes.push('<div class="rt-note"><span class="badge">今日中</span><span>' + esc(t ? t.effect : '') + '</span></div>');
     }
     if (st.fixed) {
       var f = overrideRule('fixed_context');
-      notes.push('<div class="rt-note"><span class="rt-pill ovr">固定文脈</span>' + esc(f ? f.effect : '') + '</div>');
+      notes.push('<div class="rt-note"><span class="badge">固定文脈</span><span>' + esc(f ? f.effect : '') + '</span></div>');
     }
     var relays = '';
     if (k.relay && data.relays) {
       relays = '<div class="rt-relays">' + data.relays.map(function (x) {
-        return '<div class="rt-relay"><b>' + esc(x.name) + '</b>' + x.steps.map(esc).join(' → ') + '</div>';
+        return '<div><b>' + esc(x.name) + '</b>　' + (x.steps || []).map(esc).join(' → ') + '</div>';
       }).join('') + '</div>';
     }
     var why = '「' + esc(r.type) + '」×「' + esc(r.weight) + '」の規則では、第一担当 ' + esc(r.primary) + '・代替 ' + esc(r.alt) + '。受け渡しは「' + esc(r.handoff) + '」。';
     var picked = st.pick ? c[st.pick].name : '';
+    var differs = !!picked && picked !== c.primary.name;
     var copyBtns = [];
-    if (k.prompt || (!k.agenda)) copyBtns.push('<button type="button" class="rt-btn" data-copy="prompt"' + (picked ? '' : ' disabled') + '>プロンプト雛形をコピー</button>');
-    if (k.agenda) copyBtns.push('<button type="button" class="rt-btn' + (k.prompt ? ' sub' : '') + '" data-copy="agenda"' + (picked ? '' : ' disabled') + '>「議題：」文面をコピー</button>');
+    if (k.prompt || (!k.agenda)) copyBtns.push('<button type="button" class="btn rt-btn" data-copy="prompt"' + (picked ? '' : ' disabled') + '>プロンプト雛形をコピー</button>');
+    if (k.agenda) copyBtns.push('<button type="button" class="btn rt-btn' + (k.prompt ? ' secondary' : '') + '" data-copy="agenda"' + (picked ? '' : ' disabled') + '>「議題：」文面をコピー</button>');
+
+    var reasonBox = '';
+    if (differs) {
+      reasonBox = '<div class="rt-reason">' +
+        '<div class="rt-lbl">第一担当（' + esc(c.primary.name) + '）と違う理由（任意・空でもコピーできます）</div>' +
+        '<div class="rt-chips">' + REASONS.map(function (x) {
+          var on = st.reasons.indexOf(x) >= 0;
+          return '<button type="button" class="rt-chip' + (on ? ' on' : '') + '" data-reason="' + esc(x) + '" aria-pressed="' + on + '">' + esc(x) + '</button>';
+        }).join('') + '</div>' +
+        '<textarea id="rtReasonNote" class="rt-memo" maxlength="' + NOTE_MAX + '" placeholder="自由記入（' + NOTE_MAX + '字まで）"></textarea>' +
+        '<div id="rtReasonCount" class="rt-count muted"></div>' +
+        '</div>';
+    }
 
     box.innerHTML =
-      '<div class="rt-head"><span class="rt-pill prop">提案</span><span class="rt-pill hand">' + esc(r.handoff) + '</span></div>' +
+      '<div class="rt-head"><span class="badge">提案</span><span class="badge">' + esc(r.handoff) + '</span></div>' +
       '<div class="rt-cands">' + cand('primary', '第一担当', c.primary) + cand('alt', '代替担当', c.alt) + '</div>' +
       '<div class="rt-why"><span class="rt-lbl">理由</span>' + why + '</div>' +
-      notes.join('') + relays +
+      notes.join('') + relays + reasonBox +
       '<label class="rt-lbl rt-memo-l" for="rtMemo">依頼内容（任意・保存しません）</label>' +
       '<textarea id="rtMemo" class="rt-memo" placeholder="1行目が議題のタイトルになります"></textarea>' +
       '<div class="rt-copy">' + copyBtns.join('') + '</div>' +
-      '<div id="rtCopyMsg" class="rt-copymsg" role="status">' + (picked ? esc(picked) + ' 向けにコピーします' : '担当をタップして選ぶとコピーできます（自動では決めません）') + '</div>';
+      '<div id="rtCopyMsg" class="rt-copymsg muted" role="status">' + (picked ? esc(picked) + ' 向けにコピーします' : '担当をタップして選ぶとコピーできます（自動では決めません）') + '</div>' +
+      '<div id="rtLogMsg" class="rt-logmsg muted" role="status"></div>';
 
     var memo = $('rtMemo');
     memo.value = renderResult.memo || '';
     memo.oninput = function () { renderResult.memo = memo.value; };
+    var rn = $('rtReasonNote');
+    if (rn) {
+      rn.value = st.note;
+      var count = function () { $('rtReasonCount').textContent = rn.value.length + ' / ' + NOTE_MAX; };
+      rn.oninput = function () { st.note = rn.value.slice(0, NOTE_MAX); count(); };
+      count();
+    }
+    box.querySelectorAll('[data-reason]').forEach(function (b) {
+      b.onclick = function () {
+        var x = b.dataset.reason, i = st.reasons.indexOf(x);
+        if (i >= 0) st.reasons.splice(i, 1); else st.reasons.push(x);
+        b.classList.toggle('on', i < 0); b.setAttribute('aria-pressed', String(i < 0));
+      };
+    });
     box.querySelectorAll('[data-pick]').forEach(function (b) {
-      b.onclick = function () { st.pick = st.pick === b.dataset.pick ? '' : b.dataset.pick; renderResult(); };
+      b.onclick = function () { var k2 = b.dataset.pick; var was = st.pick; resetPick(); st.pick = was === k2 ? '' : k2; renderResult(); };
     });
     box.querySelectorAll('[data-copy]').forEach(function (b) {
-      b.onclick = function () { copy(b.dataset.copy === 'agenda' ? agendaText(r, picked) : promptText(r, picked)); };
+      b.onclick = function () {
+        if (!st.pick) return;
+        var text = b.dataset.copy === 'agenda' ? agendaText(r, picked) : promptText(r, picked);
+        copy(text, function () { sendLog(r, c, picked, differs); });
+      };
     });
   }
 
@@ -179,35 +209,86 @@
     ].join('\n');
   }
 
-  function copy(text) {
-    var done = function () { msg('コピーしました'); };
+  // コピーできたときだけ onCopied（記録）を呼ぶ
+  function copy(text, onCopied) {
+    var done = function () { msg('コピーしました'); onCopied(); };
     var fallback = function () {
       var ta = document.createElement('textarea');
       ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
       document.body.removeChild(ta);
-      msg(ok ? 'コピーしました' : 'コピーできませんでした');
+      if (ok) done(); else msg('コピーできませんでした');
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
     else fallback();
   }
   function msg(t) { var el = $('rtCopyMsg'); if (el) el.textContent = t; }
+  function logMsg(t, bad) { var el = $('rtLogMsg'); if (el) { el.textContent = t; el.classList.toggle('rt-logbad', !!bad); } }
 
-  function open() {
-    var box = $('rtResult');
-    if (!data) box.innerHTML = '<div class="rt-empty">読み込み中…</div>';
-    load().then(function () {
-      $('rtNote').textContent = (data.note || '') + '（規則 v' + data.version + '・' + data.updated + ' 更新・議題#' + data.agenda + '）';
-      renderInputs(); renderResult();
-    }, function (err) {
-      box.innerHTML = '<div class="rt-empty error">規則を読み込めませんでした: ' + esc(err.message) + '</div>';
+  function newId() {
+    var a = new Uint8Array(12);
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    return 'rt' + Date.now().toString(36) + Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+
+  // 記録（コピーの裏で。1回だけ同じ id でやり直す。失敗しても小さく知らせるだけ）
+  function sendLog(r, c, picked, differs) {
+    var req = {
+      id: newId(), type: r.type, weight: r.weight, today: st.today, fixed: st.fixed,
+      primary: c.primary.name, picked: picked, pick: st.pick,
+      reasons: differs ? st.reasons.slice() : [], note: differs ? String(st.note || '').trim().slice(0, NOTE_MAX) : '',
+      rulesVersion: data && data.version != null ? String(data.version) : ''
+    };
+    var mine = ++seq;
+    logMsg('記録を送っています…');
+    var attempt = function (n) {
+      return window.api('routing_log', req).then(function (d) {
+        if (d && d.ok === false) throw new Error(d.error || '記録できませんでした');
+        return d;
+      }).catch(function (e) {
+        if (n > 0 && !e.auth) return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return attempt(n - 1); });
+        throw e;
+      });
+    };
+    attempt(1).then(function () {
+      if (mine === seq) logMsg('記録しました');
+    }, function (e) {
+      if (mine === seq) logMsg('記録は送れませんでした（コピーはできています）: ' + e.message, true);
     });
   }
 
+  function failed(err) {
+    data = null;   // 古い規則で出さない
+    $('rtTypes').innerHTML = ''; $('rtWeights').innerHTML = '';
+    $('rtResult').innerHTML = '<div class="error">規則が読めません</div><div class="muted rt-errdetail">' + esc(String(err && err.message || '').replace(/^規則が読めません:\s*/, '')) + '</div>';
+    $('rtNote').textContent = '';
+    $('rtSummary').textContent = '「更新」で読み直せます';
+  }
+
+  function load(force) {
+    var box = $('rtResult');
+    if (!data) box.innerHTML = '<div class="muted rt-empty">読み込み中…</div>';
+    $('rtSummary').textContent = '規則を読み込み中…';
+    return window.api('routing_rules', {}, { force: force === true }).then(function (j) {
+      data = prep(j);
+      if (data.inputs.task_type.indexOf(st.type) < 0) { st.type = ''; resetPick(); }
+      if (data.inputs.weight.indexOf(st.weight) < 0) { st.weight = ''; resetPick(); }
+      $('rtNote').textContent = data.note || '';
+      $('rtSummary').textContent = '規則 v' + data.version + '・' + (data.updated || '') + ' 更新' + (data.agenda ? '・議題#' + data.agenda : '') + '（Drive の規則表）';
+      renderInputs(); renderResult();
+    }, function (err) {
+      if (err && err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
+      failed(err);
+    });
+  }
+
+  function open() { load(false); }
+
   document.addEventListener('DOMContentLoaded', function () {
     $('rtToday').onchange = function () { st.today = this.checked; if (data) renderResult(); };
-    $('rtFixed').onchange = function () { st.fixed = this.checked; st.pick = ''; if (data) renderResult(); };
+    $('rtFixed').onchange = function () { st.fixed = this.checked; resetPick(); if (data) renderResult(); };
+    $('rtReload').onclick = function () { load(true); };
   });
 
   window.Route = { open: open, _state: st, _find: findRule, _cands: candidates };

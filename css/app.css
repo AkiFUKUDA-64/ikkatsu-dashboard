@@ -648,45 +648,39 @@ a.se-name { color: #0071e3; text-decoration: none; }
 .rp-abort{margin-top:8px;font-size:13px;color:#a05a00;background:#fff4e0;border-radius:8px;padding:6px 10px;line-height:1.5}
 .card.rp-hit{box-shadow:0 0 0 3px #0071e3;transition:box-shadow .3s}
 #rmForm{margin-top:4px}
-/* v55 振り分け（議題#058 Phase1・js/route.js）：グレージュ背景・白カード角丸24px・状態は色ピル・アクセントは赤オレンジ1色・ライト固定 */
-body:has(#sub:not(.hidden) #routePage:not(.hidden)) { background: #ebe7e1; }
-#routePage { color-scheme: light; --rt-accent: #e5532d; --rt-ink: #2b2724; --rt-muted: #7a726a; --rt-line: #e6e1da; color: var(--rt-ink); }
-.rt-card { background: #fff; border-radius: 24px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(60,45,30,.06); }
-.rt-card h2 { font-size: 18px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
-.rt-lbl { display: block; font-size: 13px; color: var(--rt-muted); margin: 14px 0 6px; }
+/* 振り分け（議題#058・js/route.js）：v56 から他の画面と同じ色（白カード・#f5f5f7 背景・青 #0071e3・灰色の badge）。この画面だけの背景・ライト固定はやめた */
+.rt-lbl { display: block; font-size: 14px; color: #6e6e73; margin: 14px 0 6px; }
 .rt-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.rt-chip { border: 1px solid var(--rt-line); background: #faf8f5; color: var(--rt-ink); border-radius: 999px; padding: 9px 14px; font-size: 15px; cursor: pointer; font-family: inherit; }
-.rt-chip.on, .rt-seg.on { background: var(--rt-accent); border-color: var(--rt-accent); color: #fff; font-weight: 600; }
 .rt-segs { display: flex; gap: 8px; }
-.rt-seg { flex: 1; border: 1px solid var(--rt-line); background: #faf8f5; color: var(--rt-ink); border-radius: 999px; padding: 10px 0; font-size: 16px; cursor: pointer; font-family: inherit; }
+.rt-chip { border: 1px solid #d2d2d7; background: #fff; color: #1d1d1f; border-radius: 999px; padding: 9px 14px; font-size: 15px; cursor: pointer; font-family: inherit; }
+.rt-seg { flex: 1; padding: 10px 0; font-size: 16px; }
+.rt-chip.on { background: #0071e3; border-color: #0071e3; color: #fff; font-weight: 600; }
 .rt-check { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 15px; cursor: pointer; }
-.rt-check input { width: 20px; height: 20px; flex: none; accent-color: var(--rt-accent); margin: 0; }
+.rt-check input { width: 20px; height: 20px; flex: none; margin: 0; }
 .rt-check b { font-weight: 600; }
-.rt-pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: #f0ece6; color: #5e564e; white-space: nowrap; }
-.rt-pill.prop { background: #f0ece6; color: #5e564e; }
-.rt-pill.hand { background: #e7eef0; color: #35545c; }
-.rt-pill.pick { background: var(--rt-accent); color: #fff; }
-.rt-pill.ovr { background: #ece6f4; color: #5a4380; }
-.rt-pill.warn { background: #fbefd9; color: #8a5300; }
 .rt-head { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.badge.rt-pick { background: #0071e3; color: #fff; }
+.badge.rt-warn { background: #fff4e0; color: #a05a00; }
 .rt-cands { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.rt-cand { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; border: 2px solid var(--rt-line); background: #faf8f5; border-radius: 18px; padding: 12px 14px; cursor: pointer; font-family: inherit; color: var(--rt-ink); }
-.rt-cand.on { border-color: var(--rt-accent); background: #fff; }
-.rt-cl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--rt-muted); }
+.rt-cand { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; border: 2px solid #d2d2d7; background: #fff; border-radius: 12px; padding: 12px 14px; cursor: pointer; font-family: inherit; color: #1d1d1f; }
+.rt-cand.on { border-color: #0071e3; background: #f0f6ff; }
+.rt-cl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: #6e6e73; }
 .rt-cn { font-size: 16px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
-.rt-cf { font-size: 12px; color: var(--rt-muted); }
+.rt-cf { font-size: 12px; }
 .rt-why { font-size: 14px; line-height: 1.7; margin-top: 12px; }
 .rt-why .rt-lbl { display: inline; margin: 0 8px 0 0; }
 .rt-note { display: flex; gap: 8px; align-items: baseline; font-size: 14px; line-height: 1.6; margin-top: 8px; }
-.rt-relays { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background: #faf8f5; font-size: 13px; line-height: 1.7; }
-.rt-relay b { margin-right: 8px; }
+.rt-relays { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #f5f5f7; font-size: 13px; line-height: 1.7; }
+.rt-reason { margin-top: 14px; padding: 4px 12px 10px; border-radius: 10px; background: #f5f5f7; }
+.rt-count { font-size: 12px; text-align: right; margin-top: 2px; }
 .rt-memo-l { margin-top: 16px; }
-.rt-memo { min-height: 64px; border-color: var(--rt-line); border-radius: 14px; }
-.rt-copy { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.rt-btn { flex: 1 1 160px; border: none; border-radius: 999px; padding: 13px 16px; font-size: 16px; font-weight: 600; background: var(--rt-accent); color: #fff; cursor: pointer; font-family: inherit; }
-.rt-btn.sub { background: #fff; color: var(--rt-accent); box-shadow: inset 0 0 0 2px var(--rt-accent); }
-.rt-btn:disabled { opacity: .35; cursor: default; }
-.rt-copymsg { font-size: 13px; color: var(--rt-muted); margin-top: 8px; }
-.rt-empty { font-size: 14px; color: var(--rt-muted); }
-.rt-foot { font-size: 12px; color: var(--rt-muted); line-height: 1.6; margin: 0 6px 12px; }
+.rt-memo { width: 100%; min-height: 64px; margin-top: 8px; padding: 10px 12px; font-size: 16px; font-family: inherit; border: 1px solid #d2d2d7; border-radius: 10px; background: #fff; color: #1d1d1f; }
+.rt-copy { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.rt-btn { flex: 1 1 160px; width: auto; }
+.rt-copymsg { font-size: 13px; margin-top: 8px; }
+.rt-logmsg { font-size: 12px; margin-top: 2px; min-height: 1em; }
+.rt-logmsg.rt-logbad { color: #a05a00; }
+.rt-empty { font-size: 14px; }
+.rt-errdetail { font-size: 13px; margin-top: 4px; }
+.rt-sum { font-size: 13px; line-height: 1.6; margin-bottom: 4px; }
 @media (max-width: 380px) { .rt-cands { grid-template-columns: 1fr; } }
