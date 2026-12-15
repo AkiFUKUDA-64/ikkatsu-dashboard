@@ -1,0 +1,246 @@
+// 運用台帳（議題#060）：どのプロジェクトをどの AI が分担しているかと、いつ時点の情報か を一目で出す画面。
+// ・一括管理API の ops_view（台帳 ops_ledger.json＋実績 ops_observed.json＋dashboard_state.json を id でつないだもの）を読む
+// ・鮮度の札はここで毎回計算する（保存しない）。実績の時刻がないものは緑にしない。札には「◯時間前（情報源）」を添える
+// ・台帳の編集は「確認した」ボタン（ledger_review：その行の reviewed_at を今日に）だけ。中身の書き換えは書き手（Muse・Claude）が API で
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var ROLE_LABEL = { design: '設計', build: '実装', run: '運用', decide: '判断' };
+  var ROLE_KEYS = ['design', 'build', 'run', 'decide'];
+  var SRC_LABEL = { state_last_run: 'state', file_updated: 'ファイル更新', heartbeat: '動いた記録', state_direct: 'state' };
+  var KIND_LABEL = { scheduled: '定期', event: '頼まれたら', manual: '道具・開発' };
+  var DEFAULTS = { green_factor: 2, late_factor: 4, review_days: 30 };
+  // 札の種類（cls は色）。order は並べる順（気にすべきものを上に）
+  var TAG = {
+    stale: { label: '止まっている疑い', cls: 'ol-red', order: 0 },
+    late: { label: '遅れ', cls: 'ol-yellow', order: 1 },
+    none: { label: '記録なし', cls: 'ol-gray', order: 2 },
+    ok: { label: '動いている', cls: 'ol-green', order: 5 },
+    waiting: { label: '待機中', cls: 'ol-neutral', order: 6 },
+    nointerval: { label: '間隔未設定', cls: 'ol-gray', order: 3 },
+    stopped: { label: '停止中', cls: 'ol-gray', order: 7 },
+    planned: { label: '計画', cls: 'ol-gray', order: 8 },
+    retired: { label: '廃止', cls: 'ol-gray', order: 9 }
+  };
+  var view = null, busy = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /** ISO（時差つき）か、state の「2026-12-05T23:33:35」（JST・時差なし）をミリ秒に。読めなければ null */
+  function parseTime(s) {
+    if (!s) return null;
+    var str = String(s).trim().replace(' ', 'T');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) str += 'T00:00:00';
+    if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(str)) str += '+09:00';
+    var t = Date.parse(str);
+    return isNaN(t) ? null : t;
+  }
+
+  function agoText(ms) {
+    var min = Math.floor(ms / 60000);
+    if (min < 1) return 'たった今';
+    if (min < 60) return min + '分前';
+    if (min < 60 * 24) return Math.floor(min / 60) + '時間前';
+    return Math.floor(min / 1440) + '日前';
+  }
+
+  /** 実績の時刻と情報源。ops_observed を先に、無ければ state の last_run（observe に state_last_run があるときだけ） */
+  function lastRun(item) {
+    var o = item.observed;
+    if (o && parseTime(o.last_run_at) != null) return { t: parseTime(o.last_run_at), src: SRC_LABEL[o.source] || String(o.source || '実績') };
+    var hasState = (item.project.observe || []).some(function (x) { return x && x.type === 'state_last_run'; });
+    if (hasState && item.state && parseTime(item.state.last_run) != null) return { t: parseTime(item.state.last_run), src: 'state' };
+    return null;
+  }
+
+  /** 決まった間隔で動くもの（と event の見張り）の判定 */
+  function byInterval(last, interval, s, now) {
+    if (!last) return 'none';
+    if (!interval) return 'nointerval';
+    var age = (now - last.t) / 60000;
+    if (age <= interval * s.green_factor) return 'ok';
+    if (age <= interval * s.late_factor) return 'late';
+    return 'stale';
+  }
+
+  /**
+   * 1件の札を決める（頼む文 第4章）。戻り値:
+   * { fresh: TAG のキー or null（manual は色なし）, last: {t, src} or null, unverified: bool, ng: bool, pendingLate: bool, used: ms or null }
+   */
+  function judge(item, settings, now) {
+    var p = item.project, s = {}, o = item.observed || {};
+    Object.keys(DEFAULTS).forEach(function (k) { s[k] = Number(settings && settings[k]) || DEFAULTS[k]; });
+    var last = lastRun(item), interval = Number(p.expected_interval_min) || 0, fresh = null, pendingLate = false;
+    if (p.status === '廃止') fresh = 'retired';
+    else if (p.status === '計画') fresh = 'planned';
+    else if (p.status === '停止') fresh = 'stopped';
+    else if (p.status !== '稼働') fresh = 'none';
+    else if (p.kind === 'scheduled') fresh = byInterval(last, interval, s, now);
+    else if (p.kind === 'event') {
+      // 見張りが動いているか（scheduled と同じ判定）。動いていれば、頼まれた仕事が max_pending_min を超えていないかを見る
+      var w = interval ? byInterval(last, interval, s, now) : (last ? 'ok' : 'none');
+      var maxPend = Number(p.max_pending_min) || 0, since = parseTime(o.pending_since);
+      if (maxPend && since != null && (now - since) / 60000 > maxPend) pendingLate = true;
+      if (w === 'ok' || w === 'nointerval') fresh = pendingLate ? 'late' : 'waiting';   // 頼まれていないときは緑にしない
+      else fresh = w;
+    }
+    var rv = parseTime(p.reviewed_at);
+    var unverified = (p.unverified || []).length > 0 || rv == null || (now - rv) > s.review_days * 86400000;
+    return {
+      fresh: fresh, last: last, unverified: unverified, ng: o.ok === false, ngNote: o.ok === false ? String(o.note || '') : '',
+      pendingLate: pendingLate, used: parseTime(o.last_used_at)
+    };
+  }
+
+  function roleText(p, k) {
+    var v = p.roles && p.roles[k], list = Array.isArray(v) ? v : (v == null ? [] : [v]);
+    var unv = (p.unverified || []).indexOf('roles.' + k) >= 0 || (p.unverified || []).indexOf('roles') >= 0;
+    var names = list.length ? list.join('＋') : '—';
+    return '<span class="ol-role' + (unv ? ' ol-unv' : '') + '"' + (unv ? ' title="未確認"' : '') + '><span class="ol-rk">' + ROLE_LABEL[k] + '</span>' + esc(names) + (unv ? '?' : '') + '</span>';
+  }
+
+  function badge(key) { var t = TAG[key]; return '<span class="badge ' + t.cls + '">' + t.label + '</span>'; }
+
+  function itemHtml(item, j, now, rev) {
+    var p = item.project, h = '<div class="ol-item">';
+    h += '<div class="ol-top"><span class="ol-name">' + esc(p.name || p.id) + '</span>';
+    h += '<span class="ol-tags">' + (j.fresh ? badge(j.fresh) : '') +
+      (j.unverified ? '<span class="badge ol-check">未確認</span>' : '') +
+      (j.ng ? '<span class="badge ol-ng" title="' + esc(j.ngNote) + '">前回 ng</span>' : '') + '</span></div>';
+    // いつ時点か（札には必ず「◯前（情報源）」）
+    var when = j.last ? agoText(now - j.last.t) + '（' + esc(j.last.src) + '）' : '実績の時刻なし';
+    if (p.kind === 'manual') when = (j.last ? '最終更新 ' + when : '最終更新：記録なし');
+    var meta = [when];
+    if (j.used != null) meta.push('最後に使われた日 ' + agoText(now - j.used));
+    if (j.pendingLate) meta.push('頼まれた仕事が ' + p.max_pending_min + '分を超えています');
+    meta.push(esc(KIND_LABEL[p.kind] || p.kind) + (p.expected_interval_min ? ' ' + intervalText(p.expected_interval_min) + 'ごと' : ''));
+    if (p.status !== '稼働') meta.push(esc(p.status));
+    h += '<div class="ol-meta">' + meta.join('・') + '</div>';
+    h += '<div class="ol-roles">' + ROLE_KEYS.map(function (k) { return roleText(p, k); }).join('') + '</div>';
+    if (p.note) h += '<div class="ol-note">' + esc(p.note) + '</div>';
+    if (p.replaced_by) h += '<div class="ol-note">後継：' + esc(p.replaced_by) + '</div>';
+    var unvList = (p.unverified || []).filter(function (f) { return !/^roles(\.|$)/.test(f); });
+    if (unvList.length) h += '<div class="ol-note">未確認の項目：' + unvList.map(esc).join('、') + '</div>';
+    h += '<div class="ol-rev"><span>確認 ' + (p.reviewed_at ? esc(p.reviewed_at) + (p.reviewed_by ? '（' + esc(p.reviewed_by) + '）' : '') : 'まだ') + '</span>' +
+      '<button type="button" class="btn secondary ol-ack" data-id="' + esc(p.id) + '" data-rev="' + rev + '">確認した</button></div>';
+    return h + '</div>';
+  }
+
+  function intervalText(min) {
+    if (min % 1440 === 0) return min / 1440 + '日';
+    if (min % 60 === 0) return min / 60 + '時間';
+    return min + '分';
+  }
+
+  function render() {
+    var v = view, now = Date.now(), box = $('olList');
+    var errs = v.errors || {};
+    if (!v.ledger) {
+      box.innerHTML = '<div class="error">' + esc(errs.ledger || '台帳がありません') + '</div>';
+      $('olHead').innerHTML = ''; $('olExtra').innerHTML = '';
+      summary(v);
+      return;
+    }
+    var rows = (v.items || []).map(function (it, i) { return { it: it, j: judge(it, v.settings, now), i: i }; });
+    rows.sort(function (a, b) {
+      var oa = a.j.fresh ? TAG[a.j.fresh].order : 4, ob = b.j.fresh ? TAG[b.j.fresh].order : 4;
+      return oa - ob || a.i - b.i;
+    });
+    // 上：台帳の最終確認日・未確認の数・札ごとの数
+    var unv = rows.filter(function (r) { return r.j.unverified; }).length;
+    var lastReview = rows.map(function (r) { return r.it.project.reviewed_at || ''; }).sort().pop() || '';
+    var counts = {};
+    rows.forEach(function (r) { if (r.j.fresh) counts[r.j.fresh] = (counts[r.j.fresh] || 0) + 1; });
+    var head = '<div class="ol-stats"><span>台帳の最終確認日 <b>' + esc(lastReview || 'まだ') + '</b></span>' +
+      '<span>未確認 <b>' + unv + '件</b></span></div>';
+    head += '<div class="ol-counts">' + Object.keys(TAG).filter(function (k) { return counts[k]; })
+      .sort(function (a, b) { return TAG[a].order - TAG[b].order; })
+      .map(function (k) { return '<span class="ol-pair">' + badge(k) + '<span class="ol-cnt">' + counts[k] + '</span></span>'; }).join('') + '</div>';
+    $('olHead').innerHTML = head;
+    box.innerHTML = rows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('') ||
+      '<div class="muted">台帳にプロジェクトがありません</div>';
+    box.querySelectorAll('.ol-ack').forEach(function (b) { b.onclick = function () { ack(b.dataset.id, Number(b.dataset.rev), b); }; });
+
+    // 下：台帳にないもの・食い違い（表示だけ。通知は統合管理）
+    var ex = '';
+    if ((v.not_in_ledger || []).length) {
+      ex += '<h3 class="ol-h3">台帳にない <span class="badge ol-gray">' + v.not_in_ledger.length + '</span></h3><ul class="ol-ul">' +
+        v.not_in_ledger.map(function (x) {
+          var t = parseTime(x.last_run_at);
+          return '<li>' + esc(x.id) + '<span class="muted">（' + esc(x.from) + (t != null ? '・' + agoText(now - t) : '') + '）</span></li>';
+        }).join('') + '</ul>';
+    }
+    if ((v.diffs || []).length) {
+      ex += '<h3 class="ol-h3">食い違い <span class="badge ol-red">' + v.diffs.length + '</span></h3><ul class="ol-ul">' +
+        v.diffs.map(function (d) {
+          var t = parseTime(d.first_seen);
+          return '<li>' + esc(d.type || d.key) + '：' + esc(d.id || '') + '<span class="muted">（' + (t != null ? agoText(now - t) + 'から' : '') + (d.notified ? '・通知済み' : '') + '）</span></li>';
+        }).join('') + '</ul>';
+    }
+    $('olExtra').innerHTML = ex;
+    $('olExtra').classList.toggle('hidden', !ex);
+    summary(v);
+  }
+
+  function summary(v) {
+    var now = Date.now(), parts = [], e = v.errors || {};
+    if (v.ledger) {
+      var u = parseTime(v.ledger.updated_at);
+      parts.push('台帳 rev ' + v.ledger.rev + (u != null ? '・更新 ' + agoText(now - u) + (v.ledger.updated_by ? '（' + esc(v.ledger.updated_by) + '）' : '') : ''));
+    }
+    if (v.observed) {
+      var g = parseTime(v.observed.generated_at);
+      parts.push('実績の作成 ' + (g != null ? agoText(now - g) : '時刻なし') +
+        (v.ledger && v.observed.ledger_rev_seen != null && v.observed.ledger_rev_seen !== v.ledger.rev ? '（台帳 rev ' + esc(v.observed.ledger_rev_seen) + ' を見たもの）' : ''));
+    }
+    var s = v.settings || DEFAULTS;
+    parts.push('緑は間隔×' + esc(s.green_factor) + '以内・赤は×' + esc(s.late_factor) + '超・確認は' + esc(s.review_days) + '日ごと');
+    $('olSummary').innerHTML = parts.join('<br>');
+    var notes = ['observed', 'state'].filter(function (k) { return e[k]; }).map(function (k) { return esc(e[k]); });
+    $('olNote').innerHTML = notes.join('<br>');
+  }
+
+  function ack(id, rev, btn) {
+    if (busy) return;
+    if (!window.confirm('「' + id + '」の台帳の中身（担当・状態）が今も正しいことを確かめましたか？\n確認日を今日にします。')) return;
+    busy = true; btn.disabled = true; btn.textContent = '送信中…';
+    window.api('ledger_review', { id: id, rev: rev }).then(function (d) {
+      busy = false;
+      if (d && d.ok === false) {
+        if (window.App && App.note) App.note(d.conflict ? '台帳が先に更新されていました。読み直します' : '確認を記録できませんでした: ' + (d.error || ''));
+        load(true);
+        return;
+      }
+      if (window.App && App.note) App.note('確認日を今日にしました');
+      load(true);
+    }, function (e) {
+      busy = false; btn.disabled = false; btn.textContent = '確認した';
+      if (e && e.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
+      if (window.App && App.note) App.note('確認を記録できませんでした: ' + e.message);
+    });
+  }
+
+  function load(force) {
+    if (!view) $('olList').innerHTML = '<div class="muted">読み込み中…</div>';
+    $('olSummary').textContent = '読み込み中…';
+    return window.api('ops_view', {}, { force: force === true }).then(function (d) {
+      view = d; render();
+    }, function (err) {
+      if (err && err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
+      view = null;
+      $('olHead').innerHTML = ''; $('olExtra').innerHTML = ''; $('olExtra').classList.add('hidden');
+      $('olList').innerHTML = '<div class="error">運用台帳を読めませんでした</div><div class="muted ol-errd">' + esc(err && err.message || '') + '</div>';
+      $('olSummary').textContent = '「更新」で読み直せます';
+      $('olNote').textContent = '';
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    $('olReload').onclick = function () { load(true); };
+  });
+
+  window.Ledger = { open: function () { load(false); }, _judge: judge, _parse: parseTime, _ago: agoText, TAG: TAG };
+})();

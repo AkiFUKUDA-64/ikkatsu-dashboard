@@ -12,25 +12,26 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=57">
+  <link rel="stylesheet" href="css/app.css?v=58">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=57"></script>
-  <script src="js/api.js?v=57"></script>
-  <script src="js/auth.js?v=57"></script>
-  <script src="js/app.js?v=57"></script>
-  <script src="js/camera.js?v=57"></script>
-  <script src="js/scores.js?v=57"></script>
-  <script src="js/jump.js?v=57"></script>
-  <script src="js/update.js?v=57"></script>
-  <script src="js/mdview.js?v=57"></script>
-  <script src="js/aitips.js?v=57"></script>
-  <script src="js/inbox.js?v=57"></script>
-  <script src="js/sweepposts.js?v=57"></script>
-  <script src="js/textbook.js?v=57"></script>
-  <script src="js/sweepentries.js?v=57"></script>
-  <script src="js/route.js?v=57"></script>
-  <script src="js/notes.js?v=57" defer></script>
-  <script src="js/dash.js?v=57" defer></script>
+  <script src="config.js?v=58"></script>
+  <script src="js/api.js?v=58"></script>
+  <script src="js/auth.js?v=58"></script>
+  <script src="js/app.js?v=58"></script>
+  <script src="js/camera.js?v=58"></script>
+  <script src="js/scores.js?v=58"></script>
+  <script src="js/jump.js?v=58"></script>
+  <script src="js/update.js?v=58"></script>
+  <script src="js/mdview.js?v=58"></script>
+  <script src="js/aitips.js?v=58"></script>
+  <script src="js/inbox.js?v=58"></script>
+  <script src="js/sweepposts.js?v=58"></script>
+  <script src="js/textbook.js?v=58"></script>
+  <script src="js/sweepentries.js?v=58"></script>
+  <script src="js/route.js?v=58"></script>
+  <script src="js/ledger.js?v=58"></script>
+  <script src="js/notes.js?v=58" defer></script>
+  <script src="js/dash.js?v=58" defer></script>
 </head>
 <body>
 <header>
@@ -44,6 +45,7 @@
     <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
     <button class="msub rules-label" data-page="自動化" data-tab="rules">ルール</button>
+    <button class="msub" data-page="運用台帳" data-group="自動化">台帳</button>
     <div class="mgroup">勉強</div>
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
@@ -324,6 +326,21 @@
       <div id="rtSummary" class="muted rt-sum"></div>
       <div id="rtNote" class="muted rt-sum"></div>
       <button id="rtReload" class="btn secondary">更新</button>
+    </section>
+  </div>
+
+  <!-- 運用台帳（議題#060・js/ledger.js）。API の ops_view（台帳＋実績＋state）を読み、鮮度の札は画面で毎回計算する。編集は「確認した」ボタンだけ -->
+  <div id="ledgerPage" class="hidden">
+    <section class="card">
+      <h2>運用台帳 <span class="badge">確認だけ</span></h2>
+      <div id="olHead"></div>
+    </section>
+    <div id="olList"></div>
+    <section class="card hidden" id="olExtra"></section>
+    <section class="card">
+      <div id="olSummary" class="muted ol-sum"></div>
+      <div id="olNote" class="muted ol-sum"></div>
+      <button id="olReload" class="btn secondary">更新</button>
     </section>
   </div>
 
