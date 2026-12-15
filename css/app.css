@@ -546,6 +546,9 @@ html.ait-lock #aitStack, html.ait-lock .ait-btns, html.ait-lock .ait-under { tou
 .tb-pick .filepick { font-size: 17px; }
 .filepick:has(input:disabled) { color: #aeaeb2; cursor: default; }
 .tb-howto { font-size: 13px; margin-top: 10px; line-height: 1.6; }
+.tb-pages { width: 7em; font-size: 17px; padding: 6px 8px; }
+.tb-short { font-size: 14px; margin: 6px 0; line-height: 1.5; }
+.tb-recut { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; font-size: 14px; }
 .tb-prog { height: 8px; background: #e5e5ea; border-radius: 4px; overflow: hidden; margin: 12px 0; }
 #tbBar { height: 100%; width: 0; background: #0071e3; transition: width .2s; }
 .tb-revhead { font-weight: 600; margin-bottom: 4px; }

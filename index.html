@@ -12,26 +12,26 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=59">
+  <link rel="stylesheet" href="css/app.css?v=60">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=59"></script>
-  <script src="js/api.js?v=59"></script>
-  <script src="js/auth.js?v=59"></script>
-  <script src="js/app.js?v=59"></script>
-  <script src="js/camera.js?v=59"></script>
-  <script src="js/scores.js?v=59"></script>
-  <script src="js/jump.js?v=59"></script>
-  <script src="js/update.js?v=59"></script>
-  <script src="js/mdview.js?v=59"></script>
-  <script src="js/aitips.js?v=59"></script>
-  <script src="js/inbox.js?v=59"></script>
-  <script src="js/sweepposts.js?v=59"></script>
-  <script src="js/textbook.js?v=59"></script>
-  <script src="js/sweepentries.js?v=59"></script>
-  <script src="js/route.js?v=59"></script>
-  <script src="js/ledger.js?v=59"></script>
-  <script src="js/notes.js?v=59" defer></script>
-  <script src="js/dash.js?v=59" defer></script>
+  <script src="config.js?v=60"></script>
+  <script src="js/api.js?v=60"></script>
+  <script src="js/auth.js?v=60"></script>
+  <script src="js/app.js?v=60"></script>
+  <script src="js/camera.js?v=60"></script>
+  <script src="js/scores.js?v=60"></script>
+  <script src="js/jump.js?v=60"></script>
+  <script src="js/update.js?v=60"></script>
+  <script src="js/mdview.js?v=60"></script>
+  <script src="js/aitips.js?v=60"></script>
+  <script src="js/inbox.js?v=60"></script>
+  <script src="js/sweepposts.js?v=60"></script>
+  <script src="js/textbook.js?v=60"></script>
+  <script src="js/sweepentries.js?v=60"></script>
+  <script src="js/route.js?v=60"></script>
+  <script src="js/ledger.js?v=60"></script>
+  <script src="js/notes.js?v=60" defer></script>
+  <script src="js/dash.js?v=60" defer></script>
 </head>
 <body>
 <header>
@@ -446,12 +446,14 @@
     <section class="card" id="tbPick">
       <label class="field" for="tbSubject">教科（予想問題作成と同じ一覧）</label>
       <select id="tbSubject"><option value="">読み込み中…</option></select>
+      <label class="field" for="tbPages">ページ数（任意。分かっていれば入れると、その数に合わせて区切ります。空なら自動）</label>
+      <input type="number" id="tbPages" class="tb-pages" min="1" max="40" step="1" inputmode="numeric" placeholder="自動">
       <div class="tb-pick">
         <label class="filepick">＋ 動画を撮る<input type="file" accept="video/*" capture="environment" id="tbShootIn" disabled></label>
         <label class="filepick">＋ 動画を選ぶ<input type="file" accept="video/*" id="tbChooseIn" disabled></label>
       </div>
       <div class="muted" id="tbPickHint">先に教科を選んでください</div>
-      <div class="muted tb-howto">撮り方：1ページごとに1秒ほど止める・ページ全体が入るように・明るい所で。最大40ページ。動画は送らず、この端末でページの写真だけを切り出して送ります</div>
+      <div class="muted tb-howto">撮り方：1ページごとに1秒ほど止める・ページ全体が入るように・明るい所で。最大40ページ。めくりの多い動画はページ数を入れると確かです。動画は送らず、この端末でページの写真だけを切り出して送ります</div>
     </section>
     <section class="card hidden" id="tbWork">
       <div id="tbWorkText">…</div>
@@ -461,6 +463,12 @@
     <section class="card hidden" id="tbReview">
       <div id="tbRevHead" class="tb-revhead"></div>
       <div id="tbRevInfo" class="muted tb-revinfo"></div>
+      <div id="tbShort" class="error tb-short hidden"></div>
+      <div id="tbRecutRow" class="tb-recut hidden">
+        <label for="tbRePages">ページ数</label>
+        <input type="number" id="tbRePages" class="tb-pages" min="1" max="40" step="1" inputmode="numeric" placeholder="自動">
+        <button type="button" id="tbRecut" class="btn secondary small">この数で切り出し直す</button>
+      </div>
       <div class="muted" style="font-size:14px">いらないページは × で外せます（送る前だけ）。横向きになっていたら「向きを直す」</div>
       <div id="tbGrid" class="tb-grid"></div>
       <div class="tb-btns">
@@ -479,7 +487,7 @@
       <summary>診断（ページの見つけ方）</summary>
       <div id="tbDbgHead" class="tb-dbg-head"></div>
       <canvas id="tbDbgCv" class="tb-dbg-cv"></canvas>
-      <div class="tb-dbg-leg"><span class="l-m">─ 前のコマとの差</span> <span class="l-43">─ ずらして重ねた差</span> <span class="l-move">─ 動き</span> <span class="l-flip">┅ めくり（薄い赤＝めくっている所）</span> <span class="l-lo">┄ 静か</span> <span class="l-p">▲ ページ ┆ 区間を分けた所</span> <span class="l-43">▼ v43</span></div>
+      <div class="tb-dbg-leg"><span class="l-m">─ 前のコマとの差</span> <span class="l-43">─ ずらして重ねた差</span> <span class="l-move">─ 普段の揺れ（前後2秒の中央値）</span> <span class="l-flip">┅ めくりの基準（普段×1.5・＋6）</span> <span class="l-flip">● 選んだ区切り（薄い赤＝めくっている所）</span> <span class="l-move">● ページ数に合わせて足した区切り</span> <span class="l-lo">┄ 全体の25%点</span> <span class="l-p">▲ ページ ┆ 区間を分けた所</span> <span class="l-43">▼ v59</span></div>
       <textarea id="tbDbgText" class="tb-dbg-text" readonly></textarea>
       <button type="button" id="tbDbgCopy" class="btn secondary small">数値をコピー</button>
       <div class="muted tb-dbg-note">この端末の中で表示しているだけです（動画・画像・数値はどこにも送っていません）</div>
