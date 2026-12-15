@@ -47,7 +47,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     var page = b.dataset.page;
     curGroup = b.classList.contains('msub') ? page : null;
     document.getElementById('subTitle').textContent = page;
-    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
+    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '振り分け', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
     document.getElementById('aiPage').classList.toggle('hidden', page !== 'AI活用');
     if (page === 'AI活用' && window.AiTips) AiTips.open(b.dataset.tab);
     document.getElementById('gradPage').classList.toggle('hidden', page !== '院試');
@@ -55,6 +55,8 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     document.getElementById('studyPage').classList.toggle('hidden', page !== '勉強');
     document.getElementById('autoPage').classList.toggle('hidden', page !== '自動化');
     document.getElementById('meetPage').classList.toggle('hidden', page !== '会議');
+    document.getElementById('routePage').classList.toggle('hidden', page !== '振り分け');
+    if (page === '振り分け' && window.Route) Route.open();
     // 自動化・勉強はメニューで選んだタブを開く（タブを開くと中身を読む）
     var tabsSel = { 勉強: '#studyTabs', 自動化: '#autoTabs', 院試: '#gradTabs' }[page];
     if (b.dataset.tab && tabsSel) document.querySelector(tabsSel + ' [data-tab=' + b.dataset.tab + ']').click();
