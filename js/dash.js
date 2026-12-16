@@ -835,6 +835,30 @@ function attListHtml(files) {
 // ---- 勉強：レポート ----
 var RP_STATE_CLASS = { '黒豆承認待ち': 'wait', '黒豆・Claude意見反映中': 'wait', '完了': 'done', '添付待ち': 'pending', '中止': 'ex' };
 var RP_WAITING = '添付待ち', RP_STOPPED = '中止';   // 「新しく作る」の途中（v53〜）と、そのまま24時間たったもの
+var RP_DONE = '完了';   // 「提出した（終わり）」で止まったもの（v64〜。統合管理 v29。状態ファイルから30日で消える）
+// 「提出した（終わり）」を押したが作業中だったもの（finish_pending）。その周が終わって状態が「完了」になるまで、端末に覚えて出し続ける
+var RP_FIN_KEY = 'ikkatsu_rp_finish_pending', RP_FIN_KEEP_MS = 45 * 24 * 60 * 60 * 1000;
+function rpFinAll() { try { return JSON.parse(localStorage.getItem(RP_FIN_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function rpFinSave(all) { try { localStorage.setItem(RP_FIN_KEY, JSON.stringify(all)); } catch (e) {} }
+function rpFinMark(rpt) { var all = rpFinAll(); all[rpt] = { at: Date.now() }; rpFinSave(all); }
+/** 一覧に合わせて覚えを片づける：完了になったもの・古すぎるものを消す。残った覚え（rpt → {at}）を返す */
+function rpFinSync(reports) {
+  var all = rpFinAll(), done = {}, changed = false;
+  reports.forEach(function (p) { if (p.state === RP_DONE) done[p.rpt] = 1; });
+  Object.keys(all).forEach(function (k) {
+    if (done[k] || !all[k] || Date.now() - (Number(all[k].at) || 0) > RP_FIN_KEEP_MS) { delete all[k]; changed = true; }
+  });
+  if (changed) rpFinSave(all);
+  return all;
+}
+var rpFinBusy = {};   // rpt → 送信中（一覧を描き直しても二重に押せないように）
+var rpNotice = null;  // {cls, text}：送った結果を一覧の上に出す（描き直しても残す）
+function rpNoticeShow() {
+  var el = document.getElementById('rpNotice');
+  if (!el) return;
+  el.innerHTML = rpNotice ? '<section class="card"><div class="' + rpNotice.cls + '" style="font-size:14px;line-height:1.6">' + esc(rpNotice.text) + '</div></section>' : '';
+}
+var RP_FIN_LABEL = '完了予約中（この周が終わったら止まる）';
 function loadReports(force) {
   var sum = document.getElementById('rpSummary');
   setMsg(sum, 'muted', '読み込み中…');
@@ -847,21 +871,24 @@ function loadReports(force) {
     })
     .getReports();
 }
-document.getElementById('rpReload').onclick = function () { loadReports(true); };
+document.getElementById('rpReload').onclick = function () { rpNotice = null; loadReports(true); };
 
 function renderReports(r) {
   var all = r.reports;
-  var active = all.filter(function (p) { return p.state !== RP_STOPPED; });
+  var active = all.filter(function (p) { return p.state !== RP_STOPPED && p.state !== RP_DONE; });
   var stopped = all.filter(function (p) { return p.state === RP_STOPPED; });
+  var finished = all.filter(function (p) { return p.state === RP_DONE; });
+  var finPending = rpFinSync(all);
+  rpNoticeShow();
   rmSetSubjects(r.subjects || []);
   var cnt = document.getElementById('rpCount');
   cnt.textContent = active.length + '件';
   cnt.classList.toggle('zero', active.length === 0);
-  document.getElementById('rpSummary').textContent = all.length
+  document.getElementById('rpSummary').textContent = active.length || stopped.length
     ? r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）'
     : '進行中のレポートはありません';
 
-  // 進行中（「中止」は下に畳む）
+  // 進行中（「完了」「中止」は下に畳む）
   document.getElementById('rpList').innerHTML = active.map(function (p) {
     var pid = pickerId('rpt:' + p.rpt), id = 'rp' + p.rpt.replace(/\W/g, '');
     var h = '<section class="card" id="' + id + '"><div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
@@ -870,6 +897,7 @@ function renderReports(r) {
       '<div class="rp-meta" style="margin-top:6px">' + esc(p.theme) +
       (p.round > 0 ? '<br>修正 ' + p.round + '周目' : '') +
       (p.updated ? '<br>最終更新 ' + esc(shortDate(p.updated)) : '') + '</div>' +
+      (finPending[p.rpt] ? '<div class="rp-finpend" id="' + id + '_finp">' + RP_FIN_LABEL + '</div>' : '') +
       (p.state === RP_WAITING && p.abortAt ? '<div class="rp-abort">24時間たつと中止になります（作成 ' + esc(shortDate(p.created)) + ' → ' + esc(shortDate(p.abortAt)) + ' まで）</div>' : '') +
       '<div class="rp-links">' +
       (p.fileUrl ? '<a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a>' : '') +
@@ -893,9 +921,37 @@ function renderReports(r) {
         '<button class="btn" id="' + id + '_go" disabled>書き始める</button>' +
         '<div class="muted" id="' + id + '_gores" style="margin-top:10px;font-size:14px;line-height:1.6"></div>';
     }
+    if (!finPending[p.rpt]) {   // 提出した（終わり）：どの段階でも押せる
+      h += '<div class="sec-label">終わりにする</div>' +
+        '<button class="btn secondary" id="' + id + '_fin"' + (rpFinBusy[p.rpt] ? ' disabled' : '') + '>提出した（終わり）</button>' +
+        '<div class="muted" id="' + id + '_finres" style="margin-top:10px;font-size:14px;line-height:1.6">' + (rpFinBusy[p.rpt] ? '送信中…' : '') + '</div>';
+    }
     return h + '</section>';
   }).join('');
   active.forEach(bindReportCard);
+  active.forEach(bindFinish);
+
+  // 終わったもの（完了）：「終わったもの n件」を開くと見える
+  var fb = document.getElementById('rpFinished');
+  if (!finished.length) fb.innerHTML = '';
+  else {
+    finished.sort(function (a, b) { var x = a.finishedAt || a.updated || '', y = b.finishedAt || b.updated || ''; return x < y ? 1 : x > y ? -1 : 0; });
+    fb.innerHTML = '<section class="card"><button type="button" id="rpFinishedBtn" class="btn secondary">' + rpFinishedLabel(finished.length) + '</button>' +
+      '<div id="rpFinishedBody"' + (rpFinishedOpen ? '' : ' class="hidden"') + '>' + finished.map(function (p) {
+        var at = p.finishedAt || p.updated;
+        return '<div class="entry"><div class="top"><span class="cn">' + esc(p.subject) + '</span><span class="badge done">完了</span></div>' +
+          '<div class="cs">' + esc(p.theme) +
+          '<br>完了 ' + esc(at ? shortDate(at) : '不明') +
+          (p.finishReason ? '<br>理由 ' + esc(p.finishReason) : '') +
+          '<br><span style="font-size:12px">' + esc(p.rpt) + '</span></div>' +
+          (p.fileUrl ? '<div class="rp-links"><a href="' + esc(p.fileUrl) + '" target="_blank" rel="noopener">黒板ファイル</a></div>' : '') + '</div>';
+      }).join('') + '<p class="muted" style="font-size:13px;margin:8px 0 0">「提出した（終わり）」で止めたものです。30日たつと一覧から消えます。</p></div></section>';
+    document.getElementById('rpFinishedBtn').onclick = function () {
+      rpFinishedOpen = !rpFinishedOpen;
+      document.getElementById('rpFinishedBody').classList.toggle('hidden', !rpFinishedOpen);
+      this.textContent = rpFinishedLabel(finished.length);
+    };
+  }
 
   // 中止（添付待ちのまま24時間たったもの）：「中止 n件」を開くと見える
   var sb = document.getElementById('rpStopped');
@@ -965,6 +1021,41 @@ function renderReports(r) {
 }
 var rsOtherOpen = false;
 var rpStoppedOpen = false;
+var rpFinishedOpen = false;
+function rpFinishedLabel(n) { return (rpFinishedOpen ? '▲ 終わったものを閉じる' : '▼ 終わったもの') + ' ' + n + '件'; }
+
+/** 「提出した（終わり）」（report_finish）。返事は統合管理の受け口のまま：即完了／finish_pending（作業中）／already_finished */
+function bindFinish(p) {
+  var id = 'rp' + p.rpt.replace(/\W/g, '');
+  var btn = document.getElementById(id + '_fin'), out = document.getElementById(id + '_finres');
+  if (!btn) return;
+  btn.onclick = function () {
+    if (rpFinBusy[p.rpt]) return;
+    askConfirm(p.rpt + '（' + p.subject + '）を終わりにします。\n作業中なら、その周が終わった時点で止まります。\n戻すボタンはありません。\n\nよいですか？', '終わりにする', function () {
+      rpFinBusy[p.rpt] = true;
+      btn.disabled = true;
+      setMsg(out, 'muted', '送信中…');
+      var done = function () { delete rpFinBusy[p.rpt]; };
+      RUN
+        .withSuccessHandler(function (r) {
+          done();
+          if (!r || !r.ok) { btn.disabled = false; setMsg(out, 'error', (r && r.error) || '送れませんでした'); return; }
+          var name = p.rpt + '（' + p.subject + '）';
+          if (r.finish_pending) {
+            rpFinMark(p.rpt);
+            rpNotice = { cls: 'ok', text: name + ' は作業中（' + (r.state || '不明') + '）なので、この周が終わったら止まります。' };
+          } else if (r.already_finished) {
+            rpNotice = { cls: 'ok', text: name + ' はもう終わっていました' + (r.finished_at ? '（' + shortDate(String(r.finished_at).replace('T', ' ').slice(0, 16)) + '）' : '') + '。' };
+          } else {
+            rpNotice = { cls: 'ok', text: name + ' を終わりにしました。「終わったもの」に移しました。' };
+          }
+          loadReports(true);
+        })
+        .withFailureHandler(function (err) { done(); btn.disabled = false; setMsg(out, 'error', '送信に失敗しました: ' + err.message + '（10分以内ならもう一度押しても二重にはなりません）'); })
+        .submitReportFinish({ rpt: p.rpt });
+    });
+  };
+}
 function rpStoppedLabel(n) { return (rpStoppedOpen ? '▲ 中止を閉じる' : '▼ 中止') + ' ' + n + '件'; }
 // 「この課題はもう RPT-NNN で始まっています」のとき、一覧を描き直したらそのカードへ移る
 var rpJumpTo = '';
