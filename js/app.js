@@ -23,6 +23,34 @@
     $('sessInfo').textContent = 'ログイン中（' + (d.getMonth() + 1) + '/' + d.getDate() + ' まで有効）・画面 ' + APP_VERSION;
     loadHome();
     if (window.AiTips) AiTips.afterStart();   // iPhone の共有から来たポストのリンク（?aiadd=）
+    openFromLink();                           // 集中ガードの研究所から来たリンク（?open= ／ ?jump=）
+  }
+
+  // 集中ガードの研究所から（v63〜）：?open=画面&tab=タブ（☰メニューのボタン）／?open=camera（ホームのカメラ）／?jump=project&label=…（あなた待ちの行と同じ js/jump.js）。
+  // 開く画面を覚えてアドレスから消し、ログインが済んだら（start）開く。画面を開くだけで、送信は一切しない
+  var LINK_KEY = 'fg_open';
+  (function () {
+    var q = location.search;
+    if (!/[?&](open|jump)=/.test(q)) return;
+    var get = function (k) { var m = q.match(new RegExp('[?&]' + k + '=([^&]*)')); return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : ''; };
+    try { sessionStorage.setItem(LINK_KEY, JSON.stringify({ open: get('open'), tab: get('tab'), jump: get('jump'), label: get('label') })); } catch (e) {}
+    history.replaceState(null, '', location.pathname);
+  })();
+  function openFromLink() {
+    var o = null;
+    try { o = JSON.parse(sessionStorage.getItem(LINK_KEY) || 'null'); sessionStorage.removeItem(LINK_KEY); } catch (e) {}
+    if (!o) return;
+    if (o.jump) { if (window.Jump) Jump.go({ project: o.jump, label: o.label || '' }); return; }
+    if (o.open === 'camera') {
+      var card = $('camOpen') && $('camOpen').closest('section');
+      if (card) { card.scrollIntoView({ block: 'start' }); card.classList.remove('jump-hl'); void card.offsetWidth; card.classList.add('jump-hl'); }
+      return;
+    }
+    var btns = document.querySelectorAll('#menu button[data-page]');
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i];
+      if (b.dataset.page === o.open && (b.dataset.tab || '') === (o.tab || '')) { b.click(); window.scrollTo(0, 0); return; }
+    }
   }
 
   // 短いお知らせ（下の帯。4秒で消える）
