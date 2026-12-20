@@ -569,6 +569,9 @@ html.ait-lock #aitStack, html.ait-lock .ait-btns, html.ait-lock .ait-under { tou
 .tb-job .badge.wait { background: #fff4e0; color: #a05a00; }
 .tb-job .badge.done { background: #e6f6ea; color: #1d7a35; }
 .tb-job .badge.err { background: #fde8e8; color: #b3261e; }
+.tb-job .badge.off { background: #ececf0; color: #6e6e73; }
+.tb-jobact { margin-top: 6px; }
+.tb-jobact .muted { font-size: 13px; }
 .tb-checked { font-size: 12px; margin-top: 8px; }
 /* v41 懸賞の応募状況 */
 .se-x { margin: 4px 0 12px; }

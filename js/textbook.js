@@ -412,7 +412,8 @@
   var $ = function (id) { return document.getElementById(id); };
   var F = window.TbFrames;
   var THUMB = 96, SHARP_SIDE = 320, OUT_SIDE = 1600, QUALITY = 0.8;
-  var STAGE_CLASS = { '送信中': 'wait', '書き起こし中': 'wait', '書き起こし済み': 'done', '失敗': 'err' };
+  var STAGE_CLASS = { '送信中': 'wait', '書き起こし中': 'wait', '書き起こし済み': 'done', '失敗': 'err', '中止': 'off', '取り消し済み': 'off' };
+  var JOBS_SHOWN = 3;   // 「最近の読み取り」に出す数（新しい順。4件目からは出さないだけで、Drive のジョブ・ファイルはそのまま。v65〜）
   var st = null;   // {subject, pages:[{t, dataUrl, keep}], jobId, next, busy}
   var opened = false, cancelRun = 0;
 
@@ -1010,7 +1011,7 @@
         if (st.next > list.length) return;
         msg('送っています… ' + st.next + ' / ' + list.length + 'ページ。' + WAIT_NOTE);
         return api('tb_page', { jobId: st.jobId, n: st.next, image: list[st.next - 1].dataUrl }).then(function (r2) {
-          if (!r2.ok) throw new Error(r2.error);
+          if (!r2.ok) throw canceledErr(r2);
           keepThumb(st.jobId, st.next, list[st.next - 1].dataUrl);
           st.next++;
           return one(0);
@@ -1023,7 +1024,7 @@
     }).then(function () {
       return api('tb_finish', { jobId: st.jobId });
     }).then(function (r) {
-      if (!r.ok) throw new Error(r.error);
+      if (!r.ok) throw canceledErr(r);
       st.busy = '';
       wakeOff();
       step('tbDone');
@@ -1033,6 +1034,12 @@
     }).catch(function (err) {
       if (st !== me) return;
       st.busy = '';
+      if (err.canceled) {   // 「最近の読み取り」で中止された：続きは送らない
+        wakeOff(); st = null; step('tbPick');
+        msg('この読み取りは中止されました（残りのページは送っていません）');
+        reloadAllJobs();
+        return;
+      }
       var off = hides !== h0 || document.hidden;
       if (off && !err.auth && !st.autoResumed) {
         // 画面が消えて通信が切れた：戻ってきたら1回だけ、続きから自動で送る
@@ -1048,15 +1055,40 @@
     });
   }
 
+  /** API の「中止された」答え → canceled 付きのエラー（送るのをやめる） */
+  function canceledErr(r) { var er = new Error(r.error || '送れませんでした'); if (r.canceled) er.canceled = true; return er; }
+
   // ---- 進み具合
+  /** 新しい順に JOBS_SHOWN 件（API は10件まで返す。残りは出さないだけ） */
+  function recentJobs(jobs) {
+    return (jobs || []).slice().sort(function (a, b) { return String(b.createdAt || '') > String(a.createdAt || '') ? 1 : String(b.createdAt || '') < String(a.createdAt || '') ? -1 : 0; }).slice(0, JOBS_SHOWN);
+  }
+  /** 中止・取り消しのボタンと、その結果の表示 */
+  function jobActHtml(j) {
+    var L = [];
+    if (j.stage === '中止') L.push('<div class="muted">' + e(hm(j.canceledAt)) + ' に中止しました。まとめには入れていません</div>');
+    if (j.stage === '取り消し済み') {
+      var rv = j.revoke || {}, rm = rv.removed || [], rs = rv.restored || [];
+      L.push('<div class="muted">' + e(hm(j.revokedAt)) + ' に取り消しました。' +
+        (rm.length ? 'まとめから外したページ：' + rm.map(function (x) { return x === '番号なし' ? '番号なし' : 'p.' + e(x); }).join('・') + '。' : 'まとめに入っていたページはありませんでした。') +
+        (rs.length ? rs.map(function (x) { return 'p.' + e(x.page); }).join('・') + ' は前の読み取りの内容に戻しました。' : '') + '</div>');
+    }
+    var btn = '';
+    if (j.canCancel) btn = '<button type="button" class="btn secondary small" data-act="cancel">' + (j.redo ? '書き起こし直しを中止' : '読み取りを中止') + '</button>';
+    else if (j.canRevoke) btn = '<button type="button" class="btn secondary small" data-act="revoke">この読み取りを取り消す</button>';
+    if (btn) L.push('<div class="tb-fail-btns">' + btn + '</div><div class="tb-fail-msg muted"></div>');
+    return L.length ? '<div class="tb-jobact" data-job="' + e(j.id) + '">' + L.join('') + '</div>' : '';
+  }
   function jobsHtml(r) {
     if (!r.jobs.length) return '<div class="muted">まだ読み取りはありません</div>';
-    return r.jobs.map(function (j) {
+    var shown = recentJobs(r.jobs);
+    return shown.map(function (j) {
+      var closed = j.stage === '中止' || j.stage === '取り消し済み';
       var nums = j.stage === '送信中' ? '届いた ' + j.received + ' / ' + j.expected
         : '書き起こし ' + j.ok + ' / ' + j.received + (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + failList(j).map(function (f) { return nthLabel(f.n, f.pageNumber); }).join('・') + '）</span>' : '');
       // 書き起こせなかった写真：もう一度読ませる・撮り直す（送っている途中は出さない）
       // 番号は動画から切り出した順番（何枚目）。書き起こせていないので、教科書のページ番号はふつう分からない
-      var fl = j.stage === '送信中' ? [] : (j.failedDetail || []);
+      var fl = j.stage === '送信中' || closed ? [] : (j.failedDetail || []);
       var fails = (fl.length ? '<div class="muted tb-fail-note">「○枚目」は動画から切り出した順番です（教科書のページ番号ではありません）</div>' : '') + fl.map(function (f) {
         return '<div class="tb-fail" data-job="' + e(j.id) + '" data-n="' + f.n + '"><div class="tb-fail-row">' +
           '<div class="tb-fail-img" data-job="' + e(j.id) + '" data-n="' + f.n + '"></div>' +
@@ -1066,7 +1098,7 @@
           '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
       }).join('');
       // ページ番号が抜けている：そのページ番号を指定して撮り直す（足す）
-      var miss = j.stage === '送信中' ? [] : (j.missing || []);
+      var miss = j.stage === '送信中' || closed ? [] : (j.missing || []);
       var missHtml = miss.slice(0, 10).map(function (pn) {
         return '<div class="tb-fail" data-job="' + e(j.id) + '" data-page="' + e(pn) + '"><div><b>p.' + e(pn) + '</b> が抜けています' +
           (j.failed ? '<span class="muted">（書き起こせなかった写真のページかもしれません）</span>' : '') + '</div>' +
@@ -1076,9 +1108,9 @@
       var dups = (j.dups || []).length ? '<div class="muted">同じページ番号が2枚以上：' + j.dups.map(function (x) { return 'p.' + e(x); }).join('・') + '（よく読めている方を使いました）</div>' : '';
       fails += missHtml + dups;
       return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
-        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + fails +
+        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + jobActHtml(j) + fails +
         '<div class="tb-diagrec" data-job="' + e(j.id) + '"><button type="button" class="btn secondary small" data-act="diag">診断を見る</button><div class="tb-diagrec-body hidden"></div></div></div>';
-    }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
+    }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点・新しい' + shown.length + '件。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
   /** 失敗した写真の一覧（failedDetail があればそれ。ページ番号 pageNumber が分かっていれば付いてくる） */
   function failList(j) {
@@ -1088,11 +1120,15 @@
   function loadJobs(boxId) {
     var box = $(boxId);
     if (!box) return;
-    api('tb_list', {}).then(function (r) { box.className = ''; box.innerHTML = jobsHtml(r); fillThumbs(box); }, function (err) {
+    api('tb_list', {}).then(function (r) {
+      (r.jobs || []).forEach(function (j) { lastJobs[j.id] = j; });
+      box.className = ''; box.innerHTML = jobsHtml(r); fillThumbs(box);
+    }, function (err) {
       if (!err.auth) { box.className = 'error'; box.textContent = '進み具合を読めませんでした: ' + err.message; }
     });
   }
 
+  var lastJobs = {};   // 確かめの文に使う（科目・日時・ページ数）
   function reloadAllJobs() { loadJobs('tbViewJobs'); loadJobs('tbJobs'); }
 
   // ---- 書き起こせなかったページを直す（もう一度読ませる・撮り直す）
@@ -1171,7 +1207,39 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function () { ta.select(); });
     else { ta.focus(); ta.select(); try { document.execCommand('copy'); done(); } catch (e) {} }
   }
+  /** 中止・取り消し：押す前に1回だけ確かめる。取り消しのあとに戻すボタンは無い（取り消し前のまとめは Drive にコピーが残る） */
+  function onJobAct(b) {
+    var box = b.closest('.tb-jobact'), jobId = box.dataset.job, job = lastJobs[jobId] || {};
+    var name = '「' + (job.subject || '') + ' ' + hm(job.createdAt) + '」';
+    var act = b.dataset.act, q, call, done;
+    if (act === 'cancel') {
+      q = job.redo ? name + 'の書き起こし直しを中止しますか？\n科目のまとめは今のままです。待っているページは「書き起こせなかった」のままになります。'
+        : name + 'の読み取りを中止しますか？\n' + (job.stage === '送信中' ? '残りのページは受け取らず、' : '') + '書き起こしはここで止め、科目のまとめには入れません。中止したあとで続きはできません。';
+      call = 'tb_cancel';
+      done = function (r) { return r.redoCanceled ? '書き起こし直しを中止しました' : '中止しました'; };
+    } else {
+      q = name + 'の読み取りを取り消しますか？\nこの動画で読んだページ（' + (job.ok || 0) + 'ページ）を 教科書読み取り_' + (job.subject || '') + ' のまとめから外します。' +
+        '同じページを前の読み取りでも読んでいれば、その内容に戻します。\n取り消す前のまとめは 取り消し前_' + (job.subject || '') + '_日時 として Drive に残ります。取り消したあとで戻すボタンはありません。';
+      call = 'tb_revoke';
+      done = function (r) {
+        var rm = r.removed || [], rs = r.restored || [];
+        return '取り消しました（まとめから ' + rm.length + 'ページ外し、' + rs.length + 'ページを前の読み取りの内容に戻しました）';
+      };
+    }
+    if (!confirm(q)) return;
+    rowBusy(box, true); rowMsg(box, act === 'cancel' ? '中止しています…' : '取り消しています…');
+    api(call, { jobId: jobId }).then(function (r) {
+      if (!r || !r.ok) throw new Error(r && r.error || 'できませんでした');
+      rowMsg(box, r.already ? 'もう' + r.stage + 'です' : done(r), 'ok');
+      setTimeout(reloadAllJobs, 1500);
+    }).catch(function (err) {
+      rowBusy(box, false);
+      if (!err.auth) rowMsg(box, 'できませんでした: ' + err.message, 'error');
+    });
+  }
   function onFailClick(ev) {
+    var ja = ev.target.closest && ev.target.closest('.tb-jobact button');
+    if (ja) { onJobAct(ja); return; }
     var d = ev.target.closest && ev.target.closest('.tb-diagrec button');
     if (d) {
       if (d.dataset.act === 'diagcopy') copyText(d.closest('.tb-diagrec').querySelector('textarea'), d);

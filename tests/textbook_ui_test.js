@@ -385,8 +385,8 @@ ok('「診断を見る」：記録があれば文字とコピー、無ければ�
     var body = { className: 'tb-diagrec-body hidden', textContent: '', innerHTML: '', classList: { contains: function (c) { return body.className.split(' ').indexOf(c) >= 0; }, add: function (c) { body.className += ' ' + c; }, remove: function (c) { body.className = body.className.split(' ').filter(function (x) { return x !== c; }).join(' '); } },
       querySelector: function () { return ta; } };
     var wrap = { dataset: { job: job }, querySelector: function (s) { return s === 'textarea' ? ta : body; } };
-    var btn = { dataset: { act: 'diag' }, textContent: '診断を見る', disabled: false, closest: function (s) { return s === '.tb-diagrec button' ? btn : wrap; } };
-    copyBtn.closest = function (s) { return s === '.tb-diagrec button' ? copyBtn : wrap; };
+    var btn = { dataset: { act: 'diag' }, textContent: '診断を見る', disabled: false, closest: function (s) { return s === '.tb-diagrec button' ? btn : s === '.tb-diagrec' ? wrap : null; } };
+    copyBtn.closest = function (s) { return s === '.tb-diagrec button' ? copyBtn : s === '.tb-diagrec' ? wrap : null; };
     return { btn: btn, body: body, ta: ta, copyBtn: copyBtn };
   }
   function click(target) { env.listeners.click.forEach(function (f) { f({ target: target }); }); }
@@ -412,6 +412,121 @@ ok('「診断を見る」：記録があれば文字とコピー、無ければ�
     var asked = env.apiLog.filter(function (x) { return x[0] === 'tb_diag'; }).map(function (x) { return x[1].jobId; });
     assert.strictEqual(asked.join(','), 'JA,JB');
     assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_retry' || x[0] === 'tb_retake'; }), '直すボタンは押されていない');
+  });
+});
+// ---- v65：直近3件だけ・中止・取り消し
+function jobAt(id, stage, at, extra) {
+  var j = failJob(id, []); j.stage = stage; j.createdAt = at;
+  j.canCancel = stage === '送信中' || stage === '書き起こし中'; j.canRevoke = stage === '書き起こし済み';
+  return Object.assign(j, extra || {});
+}
+/** .tb-jobact のボタンを押す（偽の DOM は HTML を解かないので、行と文の欄を作って渡す） */
+function clickAct(env, jobId, act) {
+  var msgEl = { className: '', textContent: '' }, btn = { dataset: { act: act }, disabled: false };
+  var box = { dataset: { job: jobId }, querySelector: function () { return msgEl; }, querySelectorAll: function () { return [btn]; } };
+  btn.closest = function (sel) { return sel === '.tb-jobact button' ? btn : sel === '.tb-jobact' ? box : null; };
+  env.listeners.click.forEach(function (f) { f({ target: btn }); });
+  return { msg: msgEl, btn: btn };
+}
+ok('最近の読み取り：新しい順に3件だけ（4件目からは出さない。API には頼まない）', function () {
+  var list = { jobs: [jobAt('J2', '書き起こし済み', '2026-12-12T10:00:00+09:00'), jobAt('J5', '書き起こし済み', '2026-12-19T10:00:00+09:00'),
+    jobAt('J1', '失敗', '2026-12-11T10:00:00+09:00'), jobAt('J4', '送信中', '2026-12-18T10:00:00+09:00'), jobAt('J3', '書き起こし済み', '2026-12-13T10:00:00+09:00')], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var ids = (box.innerHTML.match(/class="tb-diagrec" data-job="([^"]+)"/g) || []).map(function (x) { return x.match(/"(J\d)"/)[1]; });
+    assert.deepStrictEqual(ids, ['J5', 'J4', 'J3']);
+    assert.ok(/新しい3件/.test(box.innerHTML));
+    assert.ok(!env.apiLog.some(function (x) { return /cancel|revoke|delete/.test(x[0]); }), '消すような API は呼ばない');
+  });
+});
+ok('中止：送信中・書き起こし中にボタン。確かめで「いいえ」なら送らない、「はい」で tb_cancel', function () {
+  var list = { jobs: [jobAt('J4', '送信中', '2026-12-18T10:00:00+09:00', { received: 3, expected: 8 }), jobAt('J3', '書き起こし中', '2026-12-17T10:00:00+09:00')], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; if (n === 'tb_cancel') return { ok: true, stage: '中止' }; } });
+  var box = jobsBox(env), asked = [];
+  return loadList(env).then(function () {
+    assert.strictEqual((box.innerHTML.match(/data-act="cancel">読み取りを中止</g) || []).length, 2);
+    assert.ok(!/data-act="revoke"/.test(box.innerHTML));
+    env.win.confirm = function (q) { asked.push(q); return false; };
+    clickAct(env, 'J4', 'cancel');
+    return tick();
+  }).then(function () {
+    assert.strictEqual(asked.length, 1); assert.ok(/数学 12\/18 10:00」の読み取りを中止しますか/.test(asked[0]) && /まとめには入れません/.test(asked[0]), asked[0]);
+    assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_cancel'; }), '「いいえ」なら送らない');
+    env.win.confirm = function (q) { asked.push(q); return true; };
+    var c = clickAct(env, 'J3', 'cancel');
+    return tick().then(function () { return c; });
+  }).then(function (c) {
+    var call = env.apiLog.filter(function (x) { return x[0] === 'tb_cancel'; });
+    assert.strictEqual(JSON.stringify(call.map(function (x) { return x[1]; })), JSON.stringify([{ jobId: 'J3' }]));
+    assert.strictEqual(asked.length, 2, '確かめは1回だけ');
+    assert.ok(/中止しました/.test(c.msg.textContent), c.msg.textContent);
+  });
+});
+ok('書き起こし直し（もう一度読ませた）の中止は「書き起こし直しを中止」・まとめは今のまま、と確かめる', function () {
+  var list = { jobs: [jobAt('J3', '書き起こし中', '2026-12-17T10:00:00+09:00', { redo: true })], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; if (n === 'tb_cancel') return { ok: true, stage: '書き起こし済み', redoCanceled: true }; } });
+  var box = jobsBox(env), asked = [];
+  return loadList(env).then(function () {
+    assert.ok(/data-act="cancel">書き起こし直しを中止</.test(box.innerHTML));
+    env.win.confirm = function (q) { asked.push(q); return true; };
+    var c = clickAct(env, 'J3', 'cancel');
+    return tick().then(function () {
+      assert.ok(/書き起こし直しを中止しますか/.test(asked[0]) && /今のまま/.test(asked[0]), asked[0]);
+      assert.ok(/書き起こし直しを中止しました/.test(c.msg.textContent));
+    });
+  });
+});
+ok('取り消し：書き起こし済みにボタン。確かめ（ページ数・取り消し前_ のコピー・戻すボタンは無い）→ tb_revoke', function () {
+  var list = { jobs: [jobAt('J5', '書き起こし済み', '2026-12-19T10:00:00+09:00', { ok: 12 })], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; if (n === 'tb_revoke') return { ok: true, stage: '取り消し済み', removed: ['22', '23', '番号なし'], restored: [{ page: '22', job: 'J1' }], backup: ['x.json'] }; } });
+  var box = jobsBox(env), asked = [];
+  return loadList(env).then(function () {
+    assert.ok(/data-act="revoke">この読み取りを取り消す</.test(box.innerHTML));
+    assert.ok(!/data-act="cancel"/.test(box.innerHTML));
+    env.win.confirm = function (q) { asked.push(q); return false; };
+    clickAct(env, 'J5', 'revoke');
+    return tick();
+  }).then(function () {
+    assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_revoke'; }));
+    var q = asked[0];
+    assert.ok(/取り消しますか/.test(q) && /12ページ/.test(q) && /教科書読み取り_数学 のまとめから外します/.test(q) && /前の読み取り/.test(q) && /取り消し前_数学_日時/.test(q) && /戻すボタンはありません/.test(q), q);
+    env.win.confirm = function () { return true; };
+    var c = clickAct(env, 'J5', 'revoke');
+    return tick().then(function () { return c; });
+  }).then(function (c) {
+    var call = env.apiLog.filter(function (x) { return x[0] === 'tb_revoke'; });
+    assert.strictEqual(JSON.stringify(call.map(function (x) { return x[1]; })), JSON.stringify([{ jobId: 'J5' }]));
+    assert.ok(/まとめから 3ページ外し、1ページを前の読み取りの内容に戻しました/.test(c.msg.textContent), c.msg.textContent);
+  });
+});
+ok('中止・取り消し済みの読み取り：結果を出し、直すボタン・中止・取り消しのボタンは出さない', function () {
+  var list = { jobs: [
+    jobAt('J5', '取り消し済み', '2026-12-19T10:00:00+09:00', { failed: 1, failedPages: [2], failedDetail: [{ n: 2, error: 'x' }], missing: ['30'], revokedAt: '2026-12-20T09:05:00+09:00', revoke: { removed: ['22', '番号なし'], restored: [{ page: '22', job: 'J1' }] } }),
+    jobAt('J4', '中止', '2026-12-18T10:00:00+09:00', { canceledAt: '2026-12-18T10:03:00+09:00' })], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var h = box.innerHTML;
+    assert.ok(/12\/20 09:05 に取り消しました。まとめから外したページ：p\.22・番号なし。p\.22 は前の読み取りの内容に戻しました/.test(h), h);
+    assert.ok(/12\/18 10:03 に中止しました。まとめには入れていません/.test(h), h);
+    assert.ok(!/data-act="(retry|retake|cancel|revoke)"/.test(h), h);
+    assert.ok(/badge off">取り消し済み/.test(h) && /badge off">中止/.test(h));
+  });
+});
+ok('送っている途中に中止された（tb_page が canceled）：残りは送らず tb_finish もしない', function () {
+  var sentN = 0;
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_list') return { jobs: [], checkedAt: '' };
+    if (n === 'tb_start') return { ok: true, jobId: 'JOBC' };
+    if (n === 'tb_page') { sentN++; return p.n >= 3 ? { ok: false, canceled: true, error: 'この読み取りは中止されました' } : { ok: true }; }
+    if (n === 'tb_finish') return { ok: true };
+  } });
+  return pick(env, 8).then(function () { env.$('tbSend').onclick(); return tick(200); }).then(function () {
+    assert.strictEqual(sentN, 3, 'もう一度は送らない');
+    assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_finish'; }));
+    assert.ok(/中止されました/.test(env.$('tbMsg').textContent), env.$('tbMsg').textContent);
+    assert.ok(!env.$('tbPick').classList.contains('hidden'), '選ぶ画面に戻る');
   });
 });
 if (process.env.FAKE_IDB) {
