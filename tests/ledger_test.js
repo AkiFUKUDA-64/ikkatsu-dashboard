@@ -12,8 +12,13 @@ var assert = require('assert');
 var makeGas = require('./fake_gas').makeGas;
 
 var ROOT = path.join(__dirname, '..');
+var API_DIR = process.env.IKKATSU_API_DIR || path.join(ROOT, '..', 'ikkatsu-api');
+var LEDGER_SRC = path.join(API_DIR, '運用台帳.js');
+if (!fs.existsSync(LEDGER_SRC)) {
+  throw new Error('現行の 運用台帳.js が見つかりません: ' + LEDGER_SRC + '（環境変数 IKKATSU_API_DIR で指定可）');
+}
 var g = makeGas();
-g.load(path.join(ROOT, 'gas', '運用台帳.gs'));
+g.load(LEDGER_SRC);
 var c = g.ctx;
 var pass = 0;
 function same(a, b, m) { assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), m); }   // vm の中のオブジェクトは JSON で比べる

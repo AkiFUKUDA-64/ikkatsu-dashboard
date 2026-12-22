@@ -1,5 +1,5 @@
 // 偽の Apps Script 環境（Drive・プロパティ・ロック・キャッシュ・Utilities）。本物の Drive には触らない。
-// 使い方: var g = makeGas(); g.load('gas/運用台帳.gs'); g.ctx.ledgerSet(...)
+// 使い方: var g = makeGas(); g.load('../ikkatsu-api/運用台帳.js'); g.ctx.ledgerSet(...)
 'use strict';
 var fs = require('fs');
 var vm = require('vm');
