@@ -628,6 +628,10 @@ a.se-name { color: #0071e3; text-decoration: none; }
 /* v42 教科書の読み取り：失敗したときの手がかり */
 .tb-diag { margin: -6px 4px 12px; font-size: 11px; color: #6e6e73; line-height: 1.5; word-break: break-all; user-select: text; -webkit-user-select: text; }
 .tb-revinfo { font-size: 12px; margin-bottom: 4px; }
+.tb-filterinfo { font-size: 13px; margin-bottom: 6px; }
+.tb-range { margin-top: 8px; }
+.tb-range-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-miss { border-left: 3px solid #e08a00; padding-left: 8px; }
 
 /* v45 教科書の読み取り：診断（動きのグラフ・数値） */
 .tb-dbg summary { font-weight: 600; cursor: pointer; }

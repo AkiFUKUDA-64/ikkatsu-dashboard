@@ -12,26 +12,26 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=66">
+  <link rel="stylesheet" href="css/app.css?v=67">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=66"></script>
-  <script src="js/api.js?v=66"></script>
-  <script src="js/auth.js?v=66"></script>
-  <script src="js/app.js?v=66"></script>
-  <script src="js/camera.js?v=66"></script>
-  <script src="js/scores.js?v=66"></script>
-  <script src="js/jump.js?v=66"></script>
-  <script src="js/update.js?v=66"></script>
-  <script src="js/mdview.js?v=66"></script>
-  <script src="js/aitips.js?v=66"></script>
-  <script src="js/inbox.js?v=66"></script>
-  <script src="js/sweepposts.js?v=66"></script>
-  <script src="js/textbook.js?v=66"></script>
-  <script src="js/sweepentries.js?v=66"></script>
-  <script src="js/route.js?v=66"></script>
-  <script src="js/ledger.js?v=66"></script>
-  <script src="js/notes.js?v=66" defer></script>
-  <script src="js/dash.js?v=66" defer></script>
+  <script src="config.js?v=67"></script>
+  <script src="js/api.js?v=67"></script>
+  <script src="js/auth.js?v=67"></script>
+  <script src="js/app.js?v=67"></script>
+  <script src="js/camera.js?v=67"></script>
+  <script src="js/scores.js?v=67"></script>
+  <script src="js/jump.js?v=67"></script>
+  <script src="js/update.js?v=67"></script>
+  <script src="js/mdview.js?v=67"></script>
+  <script src="js/aitips.js?v=67"></script>
+  <script src="js/inbox.js?v=67"></script>
+  <script src="js/sweepposts.js?v=67"></script>
+  <script src="js/textbook.js?v=67"></script>
+  <script src="js/sweepentries.js?v=67"></script>
+  <script src="js/route.js?v=67"></script>
+  <script src="js/ledger.js?v=67"></script>
+  <script src="js/notes.js?v=67" defer></script>
+  <script src="js/dash.js?v=67" defer></script>
 </head>
 <body>
 <header>
@@ -154,7 +154,8 @@
     </section>
     <section class="card" id="tbSection">
       <h2>教科書の読み取り</h2>
-      <div class="muted" style="font-size:14px">ホームの「動画（教科書の読み取り）」で撮った教科書の書き起こしの進み具合</div>
+      <div class="muted" style="font-size:14px">ページをめくる動画からコマを切り出して書き起こし、ページ番号順にまとめます（欠けたページだけ再撮影できます）</div>
+      <button type="button" id="tbOpenFromEp" class="btn secondary" style="margin-top:8px">＋ 動画から教科書を読み取る</button>
       <div id="tbJobs" class="muted">読み込み中…</div>
       <button id="tbJobsReload" class="btn secondary">更新</button>
     </section>
@@ -450,12 +451,16 @@
       <select id="tbSubject"><option value="">読み込み中…</option></select>
       <label class="field" for="tbPages">ページ数（任意。分かっていれば入れると、その数に合わせて区切ります。空なら自動）</label>
       <input type="number" id="tbPages" class="tb-pages" min="1" max="40" step="1" inputmode="numeric" placeholder="自動">
+      <div class="tb-range">
+        <label class="field" for="tbStartPage">ページ範囲（任意・欠け検出用）</label>
+        <div class="tb-range-row"><input type="number" id="tbStartPage" class="tb-pages" min="1" step="1" inputmode="numeric" placeholder="開始"><span>〜</span><input type="number" id="tbEndPage" class="tb-pages" min="1" step="1" inputmode="numeric" placeholder="終了"></div>
+      </div>
       <div class="tb-pick">
-        <label class="filepick">＋ 動画を撮る<input type="file" accept="video/*" capture="environment" id="tbShootIn" disabled></label>
+        <label class="filepick">＋ ページをめくる動画を撮る<input type="file" accept="video/*" capture="environment" id="tbShootIn" disabled></label>
         <label class="filepick">＋ 動画を選ぶ<input type="file" accept="video/*" id="tbChooseIn" disabled></label>
       </div>
       <div class="muted" id="tbPickHint">先に教科を選んでください</div>
-      <div class="muted tb-howto">撮り方：1ページごとに1秒ほど止める・ページ全体が入るように・明るい所で。最大40ページ。めくりの多い動画はページ数を入れると確かです。動画は送らず、この端末でページの写真だけを切り出して送ります</div>
+      <div class="muted tb-howto">撮り方：ページをめくりながら、各ページで0.5〜1秒ほど止めてください（最大40ページ）。動画からめくり途中・ブレ・重複コマを自動で除いて切り出し、ページ番号順に整理します。欠けたページが見つかったら、そのページだけ再撮影できます。動画本体は送らず、切り出したコマをまとめて送ります</div>
     </section>
     <section class="card hidden" id="tbWork">
       <div id="tbWorkText">…</div>
@@ -465,6 +470,7 @@
     <section class="card hidden" id="tbReview">
       <div id="tbRevHead" class="tb-revhead"></div>
       <div id="tbRevInfo" class="muted tb-revinfo"></div>
+      <div id="tbFilterInfo" class="muted tb-filterinfo hidden"></div>
       <div id="tbShort" class="error tb-short hidden"></div>
       <div id="tbRecutRow" class="tb-recut hidden">
         <label for="tbRePages">ページ数</label>

@@ -162,4 +162,83 @@ ok('最大40枚', function () {
   assert.strictEqual(r.pages.length, 40); assert.ok(r.dropped > 0);
 });
 
+// ---- v67：めくり途中・ブレ・重複コマ除外 & 高速めくり（thumbs あり）
+function texPage(k, w, h, blur) {
+  var g = new Uint8Array(w * h), x = ((k + 1) * 2654435761) >>> 0;
+  for (var i = 0; i < g.length; i++) {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    var v = 40 + (x % 180);
+    g[i] = blur ? Math.round(v * 0.15 + 128 * 0.85) : v;
+  }
+  return g;
+}
+function flipNoise(seed, w, h) {
+  var g = new Uint8Array(w * h), x = (seed * 9973 + 1) >>> 0;
+  for (var i = 0; i < g.length; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; g[i] = x >>> 24; }
+  return g;
+}
+
+ok('めくり途中除外：停止が短い区間や動きが大きい区間は rejected.midFlip に入り採用しない', function () {
+  var m = [Infinity, 1, 1, 1, 1, 40, 45, 42, 40, 42, 45, 40, 1, 1, 1, 1];
+  var ts = m.map(function (_, i) { return +(i * 0.1).toFixed(1); });
+  var sharp = m.map(function (v) { return v > 15 ? 8 : 120; });
+  var r = F.segmentPages(m, ts, sharp);
+  assert.strictEqual(r.pages.length, 2);
+  r.pages.forEach(function (p) { assert.ok(p.sharp >= 100); });
+  // 2つのめくり（1.5秒以上離れた別ページ）の間に2コマだけ短い区間（0.2秒未満）があるとき rejected.midFlip に入る
+  var W = 24, H = 32, ss = [], tt = 0, fn = 0;
+  var add = function (g, sh) { ss.push({ t: +tt.toFixed(2), thumb: g, w: W, h: H, sharp: sh }); tt += 0.1; };
+  for (var i = 0; i < 8; i++) add(texPage(1, W, H, false), 150);
+  for (var j = 0; j < 4; j++) add(flipNoise(++fn, W, H), 5);
+  for (var q = 0; q < 2; q++) add(texPage(2, W, H, false), 150);   // 0.2秒＝短すぎてめくり途中扱い
+  for (var j2 = 0; j2 < 4; j2++) add(flipNoise(++fn, W, H), 5);
+  for (var i2 = 0; i2 < 8; i2++) add(texPage(3, W, H, false), 150);
+  var r2 = F.pickPages(ss);
+  assert.ok(r2.rejected.midFlip.length >= 1, JSON.stringify(r2.rejected));
+  assert.strictEqual(r2.pages.length, 2, JSON.stringify(r2.pages));
+  r2.pages.forEach(function (p) { assert.ok(p.sharp >= 100); });
+});
+
+ok('相対ブレ除外：他ページが鮮明な中で極端にボケた1区間は rejected.blur に除外される', function () {
+  var W = 24, H = 32, samples = [], t = 0, fn = 0;
+  var add = function (g, sh) { samples.push({ t: +t.toFixed(2), thumb: g, w: W, h: H, sharp: sh }); t += 0.1; };
+  var flip = function () { for (var i = 0; i < 4; i++) add(flipNoise(++fn, W, H), 5); };
+  var hold = function (k, cnt, sh, blur) { for (var i = 0; i < cnt; i++) add(texPage(k, W, H, blur), sh); };
+  hold(1, 8, 180, false); flip();
+  hold(2, 8, 22, true); flip();      // 極端にブレた区間（MIN_SHARP=15以上だが中央値180の22%未満）
+  hold(3, 8, 190, false); flip();
+  hold(4, 8, 175, false);
+  var r = F.pickPages(samples);
+  assert.strictEqual(r.pages.length, 3, 'ブレた1ページを除外');
+  assert.strictEqual(r.rejected.blur.length, 1, JSON.stringify(r.rejected));
+  r.pages.forEach(function (p) { assert.ok(p.sharp >= 170); });
+});
+
+ok('重複コマ除外：長い停止（2.2秒）の同一ページは1枚、戻りページ A→B→A も重複除外で2枚', function () {
+  var W = 24, H = 32, samples = [], t = 0, fn = 0;
+  var add = function (g, sh) { samples.push({ t: +t.toFixed(2), thumb: g, w: W, h: H, sharp: sh }); t += 0.1; };
+  var flip = function () { for (var i = 0; i < 5; i++) add(flipNoise(++fn, W, H), 5); };
+  var hold = function (k, cnt, sh) { for (var i = 0; i < cnt; i++) add(texPage(k, W, H, false), sh + (i === 2 ? 10 : 0)); };
+  hold(1, 22, 150); flip();  // 長い停止
+  hold(2, 10, 150); flip();
+  hold(1, 10, 180);          // 戻りページ（より鮮明）
+  var r = F.pickPages(samples);
+  assert.strictEqual(r.pages.length, 2, 'A と B の2枚だけ');
+  assert.ok(r.rejected.duplicate.length >= 1, JSON.stringify(r.rejected));
+  // 戻りページ側（sharp 190）が残っている
+  assert.ok(r.pages.some(function (p) { return p.sharp >= 180; }), JSON.stringify(r.pages));
+});
+
+ok('高速めくり（thumbs あり）：0.3秒停止＋0.4秒めくり連続20ページを取りこぼさない', function () {
+  var W = 24, H = 32, samples = [], t = 0, fn = 0;
+  for (var k = 0; k < 20; k++) {
+    if (k) for (var j = 0; j < 4; j++, t += 0.1) samples.push({ t: +t.toFixed(2), thumb: flipNoise(++fn, W, H), w: W, h: H, sharp: 5 });
+    for (var i = 0; i < 3; i++, t += 0.1) samples.push({ t: +t.toFixed(2), thumb: texPage(k, W, H, false), w: W, h: H, sharp: 150 });
+  }
+  var r = F.pickPages(samples);
+  assert.strictEqual(r.flips.length, 19);
+  assert.strictEqual(r.pages.length, 20);
+  assert.strictEqual(r.rejected.duplicate.length, 0);
+});
+
 console.log(pass + ' 件 ok');

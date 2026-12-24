@@ -1,14 +1,14 @@
-// 教科書動画の読み取り（v40〜）：ホームの「動画」。教科を選んで動画を撮る／選ぶ → ブラウザでページの写真を切り出す → 外したいものを外して送る。
-// 書き起こしは API（教科書読み取り.js）が時間トリガーで Gemini に頼む。進み具合は 勉強 > 予想問題作成 と、この画面の下に出す。
-// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う：node tests/textbook_test.js）v47〜
+// 教科書動画の読み取り（v40〜、v67 動画主経路化）：ホームの「動画」または 勉強 > 予想問題作成 から。
+//   教科を選んでページをめくる動画を撮る／選ぶ → ブラウザでコマを切り出し（めくり途中・ブレ・重複コマを除外）→ 見直して tb_video_ingest でまとめて（大きい場合はチャンクで）送る。
+// 書き起こしは API（教科書読み取り.js）が時間トリガーで Gemini に頼み、ページ番号で順序付け＆欠けページを検出する。進み具合は 勉強 > 予想問題作成 と、この画面の下に出す。
+// 切り出し（TbFrames：画面に依らない計算だけ。テストでも使う：node tests/textbook_test.js）
 //   0.1秒ごと（3分を超える動画は0.2秒ごと）にコマを取り、縮小グレーで前のコマとの差・左右上下のずれ・鮮明さ（ラプラシアンの分散）を出す。
-//   v59〜 ページの区切りは「めくり」＝前後2秒の普段の揺れ（差の中央値）より目立って高い山（周りと比べる。動画全体で1つのしきい値は使わない）。
-//   めくり同士は1.5秒以上離す（ページをつかむ小さな山は、近くの大きな山と同じめくり）。ずらせば重なる山＝カメラを動かしただけは除く。
+//   v59〜 ページの区切りは「めくり」＝前後2秒の普段の揺れ（差の中央値。高速連続めくり時は25%点へ自動退避）より目立って高い山（周りと比べる。動画全体で1つのしきい値は使わない）。
+//   めくり同士は原則1.5秒以上離す（画像ありで視覚的に別ページなら0.5秒以上まで許容）。ずらせば重なる山＝カメラを動かしただけは除く。
 //   ページ数を入れたとき：候補の山を強い順に「ページ数−1」か所選んで区切り、区間ごとに1枚（足りなければ「あと N 枚」）。
-//   入れないとき（自動）：めくりとめくりの間（区間）から1枚。カメラを左右（上下）に画面の2割以上動かしていれば前後から1枚ずつ（見開き）、
-//   区間がふつうのめくり間隔よりずっと長ければ前半・後半から1枚ずつ（めくりを見落としたかもしれない）。
-//   各部分では、動きの小さい3割のコマのうち一番鮮明なもの。最大40枚。診断（動きのグラフ・数値）は端末の中だけ。
-//   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で1枚ずつ送る。
+//   入れないとき（自動）：めくりとめくりの間（区間）から1枚。カメラを左右（上下）に画面の2割以上動かしていれば前後から1枚ずつ（見開き）。
+//   さらに自動では、めくり途中・相対的なブレ・重複コマ（静止が長い分割や戻りページ）を除外し、各部分では動きの小さい3割のうち一番鮮明なコマを選ぶ。最大40枚。
+//   動画本体は送らない（GAS の容量上限）。選んだコマを長辺1600px・JPEG 品質0.8 で tb_video_ingest にまとめて（大きい場合はチャンクで）送る。
 (function (root) {
   var STEP = 0.1, STEP_LONG = 0.2, LONG_VIDEO = 180, MAX_PAGES = 40;
   var MIN_SHARP = 15;     // これより平らなコマ（真っ暗・真っ白）はページにしない（自動のとき）
@@ -56,13 +56,16 @@
   /** 動画の長さ → コマを取る間隔 */
   function stepFor(dur) { return dur > LONG_VIDEO ? STEP_LONG : STEP; }
 
-  /** 前後 win 秒の差の中央値（そのコマ自身は除く）＝そのあたりの普段の揺れ。fm[0] は使わない */
+  /** 前後 win 秒の差の中央値（そのコマ自身は除く）＝そのあたりの普段の揺れ。
+   *  連続高速めくり等で中央値が動き値に汚染された二峰性区間（q50 >= max(q25*2.5, q25+15)）だけ q25 にフォールバックする。fm[0] は使わない */
   function localBase(fm, step, win) {
     var n = fm.length, W = Math.max(2, Math.round(win / step)), out = [Infinity];
     for (var i = 1; i < n; i++) {
       var w = [];
       for (var k = Math.max(1, i - W); k <= Math.min(n - 1, i + W); k++) if (k !== i && isFinite(fm[k])) w.push(fm[k]);
-      out.push(w.length ? quantile(w, 0.5) : 0);
+      if (!w.length) { out.push(0); continue; }
+      var q50 = quantile(w, 0.5), q25 = quantile(w, 0.25);
+      out.push(q50 >= Math.max(q25 * 2.5, q25 + 15) ? q25 : q50);
     }
     return out;
   }
@@ -117,22 +120,38 @@
     opt = opt || {};
     var n = ts.length, max = opt.max || MAX_PAGES, minSharp = opt.minSharp == null ? MIN_SHARP : opt.minSharp, i, k;
     var j, want = opt.pages ? Math.max(1, Math.min(max, Math.round(opt.pages))) : 0;
-    var out = { pages: [], dropped: 0, flips: [], cands: [], segs: [], base: 0, loc: [], ratio: LOC_RATIO, add: 0, step: STEP, want: want, short: 0, mode: want ? 'count' : 'auto' };
+    var out = { pages: [], dropped: 0, flips: [], cands: [], segs: [], base: 0, loc: [], ratio: LOC_RATIO, add: 0, step: STEP, want: want, short: 0, mode: want ? 'count' : 'auto', rejected: { midFlip: [], blur: [], duplicate: [], flat: [] } };
     if (!n) return out;
     var step = n > 1 ? (ts[n - 1] - ts[0]) / (n - 1) : STEP;
     var fm = m, rm = opt.flipDiff || null;
+    var thumbs = opt.thumbs || null, thW = opt.thumbW || 0, thH = opt.thumbH || 0;
     var d = fm.slice(1).filter(isFinite), base = quantile(d, 0.25), add = Math.max(LOC_ADD, base * 0.8);
     var loc = localBase(fm, step, LOC_WIN), locR = rm ? localBase(rm, step, LOC_WIN) : null;
     out.base = base; out.add = add; out.loc = loc; out.step = step; out.fm = rm; out.shift = opt.shift || null; out.pans = [];
     var PW = Math.max(1, Math.round(PEAK_WIN / step)), SW = Math.max(1, Math.round(0.5 / step)), RW = Math.max(1, Math.round(0.3 / step));
+    function frameMv(idx2) {
+      var x = idx2 > 0 ? fm[idx2] : Infinity, y = idx2 + 1 < n ? fm[idx2 + 1] : Infinity;
+      return Math.min(Math.max(isFinite(x) ? x : y, isFinite(y) ? y : x), 1e9);
+    }
+    function calmAround(center, dir) {
+      var bestI = -1, bestM = Infinity;
+      for (var off = 2; off <= Math.max(4, Math.round(0.45 / step)); off++) {
+        var idx2 = center + dir * off;
+        if (idx2 < 0 || idx2 >= n) break;
+        var mv2 = frameMv(idx2);
+        if (mv2 < bestM) { bestM = mv2; bestI = idx2; }
+      }
+      return bestI;
+    }
     // 1〜2. 山を探す
     var cands = [], sus = new Uint8Array(n);   // sus: となりのコマも高い（1コマだけの手ぶれではない）
     for (i = 1; i < n; i++) { var lv0 = loc[i] + (fm[i] - loc[i]) * 0.4; sus[i] = (i > 1 && fm[i - 1] >= lv0) || (i + 1 < n && fm[i + 1] >= lv0) ? 1 : 0; }
     for (i = 1; i < n; i++) {
       var v = fm[i];
       if (!isFinite(v)) continue;
-      var top = true;   // 前後0.7秒で一番高い（1コマだけの手ぶれは、となりの本当の山を隠さない）
-      for (k = Math.max(1, i - PW); k <= Math.min(n - 1, i + PW) && top; k++) {
+      var top = true;   // 前後0.7秒（画像ありなら高速めくり用に0.4秒）で一番高い
+      var pwLocal = thumbs ? Math.max(1, Math.round(0.4 / step)) : PW;
+      for (k = Math.max(1, i - pwLocal); k <= Math.min(n - 1, i + pwLocal) && top; k++) {
         if (k === i || !isFinite(fm[k]) || !sus[k]) continue;
         if (fm[k] > v || (fm[k] === v && k < i)) top = false;
       }
@@ -154,12 +173,20 @@
       cands.push(c);
     }
     out.cands = cands;
-    // 3. 強い順に、1.5秒以上離して選ぶ
+    // 3. 強い順に選ぶ（原則1.5秒以上離す。画像ありなら0.5秒以上で前後の絵が明確に別ページの高速めくりも許容）
     var pool = cands.filter(function (c2) { return c2.strong; }).sort(function (a, b) { return (b.ex - a.ex) || (a.i - b.i); });
     var need = want ? want - 1 : Infinity, flips = [];
     function far(t) { return flips.reduce(function (d2, f) { return Math.min(d2, Math.abs(f.t - t)); }, Infinity); }
     for (k = 0; k < pool.length && flips.length < need; k++) {
-      if (far(pool[k].t) < FLIP_GAP - 1e-6) continue;
+      var fd = far(pool[k].t);
+      if (fd < FLIP_GAP - 1e-6) {
+        var fastOk = false;
+        if (thumbs && fd >= 0.5 - 1e-6) {
+          var lb = calmAround(pool[k].i, -1), la = calmAround(pool[k].i, 1);
+          if (lb >= 0 && la >= 0 && thumbs[lb] && thumbs[la] && !isSameFrame(thumbs[lb], thumbs[la], thW, thH)) fastOk = true;
+        }
+        if (!fastOk) continue;
+      }
       flips.push(pool[k]); pool[k].used = true;
     }
     // ページ数の指定でまだ足りなければ、めくりに届かなかった山から：強さ ×（今の区切りからの離れ具合 ÷ 1ページの平均の長さ、1まで）の大きい順。
@@ -202,6 +229,7 @@
     var typical = ivs.length >= 2 ? quantile(ivs, 0.5) : 0;
     var longT = flips.length >= 3 ? Math.max(SPLIT_LONG, typical * LONG_FACTOR) : SPLIT_LONG;
     out.typical = typical; out.longT = longT;
+    var rawPicks = [];
     for (j = 0; j <= flips.length; j++) {
       var s0 = j ? flips[j - 1].b : 0, s1 = j < flips.length ? flips[j].a - 1 : n - 1;
       var p0 = j ? flips[j - 1].i : 0, p1 = j < flips.length ? flips[j].i : n;   // めくりの山から山まで
@@ -213,12 +241,16 @@
         var bf = bestFrame(idx, m, sharp, needF);
         if (bf < 0) bf = bestFrame(idx, m, sharp, 1);
         if (bf < 0) { var all = []; for (k = p0; k < p1; k++) all.push(k); bf = bestFrame(all, m, sharp, 1); }
-        if (bf < 0) { seg.kind = 'short'; continue; }
+        if (bf < 0) { seg.kind = 'short'; out.rejected.midFlip.push({ t: seg.t0, why: '短すぎる区間' }); continue; }
         seg.why = '1枚'; seg.kind = 'page'; seg.n = 1;
-        out.pages.push({ t: ts[bf], sharp: sharp[bf], i: bf, why: '1枚' });
+        rawPicks.push({ t: ts[bf], sharp: sharp[bf], i: bf, why: '1枚' });
         continue;
       }
-      if (idx.length < needF) { seg.kind = 'short'; continue; }
+      if (idx.length < needF) {
+        seg.kind = 'short';
+        out.rejected.midFlip.push({ t: seg.t0, why: 'めくり途中（停止が短い）' });
+        continue;
+      }
       seg.why = '1枚';
       var parts = panSplit(idx, opt.shift, needF, seg);
       if (parts) { seg.why = 'パン'; seg.split = ts[parts[1][0]]; }
@@ -228,14 +260,71 @@
         parts = [idx.slice(0, q4), idx.slice(idx.length - q4)];
       } else parts = [idx];
       var picks = [];
-      parts.forEach(function (part) { var b2 = bestFrame(part, m, sharp, needF); if (b2 >= 0 && sharp[b2] >= minSharp) picks.push(b2); });
-      // 前半・後半の2枚が近すぎる（0.8秒未満）なら同じ絵なので、鮮明な方の1枚に
-      if (seg.why === '半分' && picks.length === 2 && ts[picks[1]] - ts[picks[0]] < 0.8 - 1e-6) { picks = [sharp[picks[1]] > sharp[picks[0]] ? picks[1] : picks[0]]; seg.why = '1枚'; delete seg.split; }
-      picks.forEach(function (b3) { out.pages.push({ t: ts[b3], sharp: sharp[b3], i: b3, why: seg.why }); });
+      parts.forEach(function (part) {
+        var b2 = bestFrame(part, m, sharp, needF);
+        if (b2 < 0) { out.rejected.midFlip.push({ t: ts[part[0]], why: 'めくり途中' }); return; }
+        if (sharp[b2] < minSharp) { out.rejected.flat.push({ t: ts[b2], sharp: sharp[b2] }); return; }
+        // めくり途中チェック：選んだコマ自身の動きが局所めくり基準以上なら除外
+        var mvSelf = frameMv(b2);
+        var limSelf = Math.max(loc[b2] * LOC_RATIO, loc[b2] + add);
+        if (b2 > 0 && isFinite(loc[b2]) && mvSelf >= limSelf) {
+          out.rejected.midFlip.push({ t: ts[b2], mv: Math.round(mvSelf * 10) / 10, why: '動きが大きい' });
+          return;
+        }
+        picks.push(b2);
+      });
+      // 前半・後半の2枚が近すぎる（0.8秒未満）または同じ絵なら、鮮明な方の1枚に
+      if (seg.why === '半分' && picks.length === 2) {
+        var tooClose = ts[picks[1]] - ts[picks[0]] < 0.8 - 1e-6;
+        var samePic = thumbs && thumbs[picks[0]] && thumbs[picks[1]] && isSameFrame(thumbs[picks[0]], thumbs[picks[1]], thW, thH);
+        if (tooClose || samePic) {
+          var keepIdx = sharp[picks[1]] > sharp[picks[0]] ? picks[1] : picks[0];
+          var dropIdx = keepIdx === picks[0] ? picks[1] : picks[0];
+          out.rejected.duplicate.push({ t: ts[dropIdx], dupOf: ts[keepIdx], why: samePic ? '同一コマ（長い停止）' : '近接' });
+          picks = [keepIdx]; seg.why = '1枚'; delete seg.split;
+        }
+      }
+      picks.forEach(function (b3) { rawPicks.push({ t: ts[b3], sharp: sharp[b3], i: b3, why: seg.why }); });
       seg.kind = picks.length ? 'page' : 'flat'; seg.n = picks.length;
     }
-    out.dropped = Math.max(0, out.pages.length - max);
-    out.pages = out.pages.slice(0, max);
+    // 自動モード（または opt.dedupe === true）のとき：相対ブレ除外 & 重複コマ除外
+    var afterBlur = rawPicks;
+    if ((!want || opt.dedupe) && rawPicks.length >= 2) {
+      var medSharp = quantile(rawPicks.map(function (p) { return p.sharp; }), 0.5);
+      if (medSharp >= 40) {
+        var blurFloor = Math.max(minSharp, medSharp * 0.22);
+        afterBlur = [];
+        rawPicks.forEach(function (p) {
+          if (p.sharp < blurFloor) out.rejected.blur.push({ t: p.t, sharp: Math.round(p.sharp), floor: Math.round(blurFloor) });
+          else afterBlur.push(p);
+        });
+      }
+    }
+    var finalPicks = afterBlur;
+    if (thumbs && (!want || opt.dedupe)) {
+      var keptList = [];
+      afterBlur.forEach(function (cand) {
+        var th = thumbs[cand.i], matchIdx = -1;
+        if (th) {
+          for (var kk = 0; kk < keptList.length; kk++) {
+            var prev = keptList[kk];
+            if (thumbs[prev.i] && isSameFrame(thumbs[prev.i], th, thW, thH)) { matchIdx = kk; break; }
+          }
+        }
+        if (matchIdx < 0) { keptList.push(cand); return; }
+        var ex2 = keptList[matchIdx];
+        if (cand.sharp > ex2.sharp * 1.05) {
+          out.rejected.duplicate.push({ t: ex2.t, dupOf: cand.t, why: '重複（より鮮明なコマを採用）' });
+          keptList[matchIdx] = cand;
+        } else {
+          out.rejected.duplicate.push({ t: cand.t, dupOf: ex2.t, why: '重複' });
+        }
+      });
+      keptList.sort(function (a, b) { return a.t - b.t; });
+      finalPicks = keptList;
+    }
+    out.dropped = Math.max(0, finalPicks.length - max);
+    out.pages = finalPicks.slice(0, max);
     return out;
   }
   /** v46〜v59 の判定（診断で今の版と比べるためだけに残す）：動画全体の分布から決めた1つのしきい値でめくりを探す */
@@ -338,7 +427,8 @@
     return out;
   }
   /** 縮小グレー2枚の平行移動（列・行の平均の並びを一番よく重なるようにずらす）→ {x, y}（b は a から右へ x・下へ y ずれた） */
-  function shiftOf(a, b, w, h) {
+  function shiftOf(a, b, w, h, maxFrac) {
+    var mf = maxFrac == null ? 0.15 : maxFrac;
     function prof(g, cols) {
       var n = cols ? w : h, p = new Float64Array(n), s = 0, i, x, y;
       for (y = 0; y < h; y++) for (x = 0; x < w; x++) p[cols ? x : y] += g[y * w + x];
@@ -347,7 +437,7 @@
       return p;
     }
     function best(pa, pb) {
-      var n = pa.length, S = Math.max(1, Math.round(n * 0.15)), bd = 0, bc = Infinity;
+      var n = pa.length, S = Math.max(1, Math.round(n * mf)), bd = 0, bc = Infinity;
       for (var d = -S; d <= S; d++) {
         var c = 0, cnt = 0;
         for (var i = Math.max(0, -d); i < Math.min(n, n - d); i++) { c += Math.abs(pa[i] - pb[i + d]); cnt++; }
@@ -356,6 +446,44 @@
       return bd + 0;   // pb[i+d]≈pa[i] → 中身は d だけ動いた（+0 で -0 を 0 に）
     }
     return { x: best(prof(a, true), prof(b, true)), y: best(prof(a, false), prof(b, false)) };
+  }
+  /** 縮小グレー2枚の類似度（微小な手ぶれ位置合わせあり）→ { ncc, mad, flat } */
+  function frameSim(a, b, w, h) {
+    if (!a || !b || a.length !== b.length || !a.length) return { ncc: 0, mad: Infinity, flat: false };
+    var dx = 0, dy = 0, W2 = w || 0, H2 = h || 0;
+    if (W2 && H2 && W2 * H2 === a.length) {
+      var sh = shiftOf(a, b, W2, H2, 0.08);
+      dx = sh.x; dy = sh.y;
+    } else {
+      W2 = a.length; H2 = 1;
+    }
+    var n = 0, sa = 0, sb = 0, mad = 0, x, y, ia, ib;
+    for (y = Math.max(0, -dy); y < Math.min(H2, H2 - dy); y++) {
+      ia = y * W2; ib = (y + dy) * W2 + dx;
+      for (x = Math.max(0, -dx); x < Math.min(W2, W2 - dx); x++) {
+        var va = a[ia + x], vb = b[ib + x];
+        sa += va; sb += vb; mad += Math.abs(va - vb); n++;
+      }
+    }
+    if (!n) return { ncc: 0, mad: Infinity, flat: false };
+    var ma = sa / n, mb = sb / n, num = 0, da = 0, db = 0;
+    for (y = Math.max(0, -dy); y < Math.min(H2, H2 - dy); y++) {
+      ia = y * W2; ib = (y + dy) * W2 + dx;
+      for (x = Math.max(0, -dx); x < Math.min(W2, W2 - dx); x++) {
+        var ea = a[ia + x] - ma, eb = b[ib + x] - mb;
+        num += ea * eb; da += ea * ea; db += eb * eb;
+      }
+    }
+    var va2 = da / n, vb2 = db / n;
+    if (va2 < 4 && vb2 < 4) return { ncc: mad / n <= 8 ? 1 : 0, mad: mad / n, flat: true };
+    var den = Math.sqrt(da * db);
+    return { ncc: den > 0 ? num / den : 0, mad: mad / n, flat: false };
+  }
+  /** 縮小グレー2枚が同じページ（重複コマ）か */
+  function isSameFrame(a, b, w, h) {
+    var s = frameSim(a, b, w, h);
+    if (s.flat) return s.mad <= 8;
+    return (s.ncc >= 0.88 && s.mad <= 14) || s.ncc >= 0.94;
   }
   /** b を (-dx, -dy) ずらして a と重ねたときの平均の差（重なる所だけ） */
   function shiftedDiff(a, b, w, h, dx, dy) {
@@ -370,7 +498,14 @@
   /** samples から差・ずれ・ずらして重ねた差を出す（1回だけ。ページ数を変えて切り出し直すときは使い回す） */
   function measure(samples) {
     if (samples._meas) return samples._meas;
-    var m = [Infinity], i, s0 = samples[0], me = { m: m, ts: samples.map(function (x) { return x.t; }), sharp: samples.map(function (x) { return x.sharp; }) };
+    var m = [Infinity], i, s0 = samples[0], me = {
+      m: m,
+      ts: samples.map(function (x) { return x.t; }),
+      sharp: samples.map(function (x) { return x.sharp; }),
+      thumbs: samples.map(function (x) { return x.thumb; }),
+      thumbW: (s0 && s0.w) || 0,
+      thumbH: (s0 && s0.h) || 0
+    };
     for (i = 1; i < samples.length; i++) m.push(meanDiff(samples[i].thumb, samples[i - 1].thumb));
     if (s0 && s0.w && s0.h) {
       var sx = [0], sy = [0], mr = [Infinity];
@@ -390,6 +525,7 @@
     var me = measure(samples);
     opt = Object.assign({}, opt || {});
     if (me.shift && !opt.shift) { opt.shift = me.shift; opt.flipDiff = me.flipDiff; }
+    if (!opt.thumbs && me.thumbs && me.thumbs.length && me.thumbs[0]) { opt.thumbs = me.thumbs; opt.thumbW = me.thumbW; opt.thumbH = me.thumbH; }
     var r = segmentPages(me.m, me.ts, me.sharp, opt);
     r.m = me.m;
     return r;
@@ -401,7 +537,7 @@
     r.m = me.m;
     return r;
   }
-  var TbFrames = { STEP: STEP, shiftOf: shiftOf, segmentPages: segmentPages, segmentPagesV59: segmentPagesV59, localBase: localBase, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages, pickPagesV59: pickPagesV59 };
+  var TbFrames = { STEP: STEP, shiftOf: shiftOf, frameSim: frameSim, isSameFrame: isSameFrame, segmentPages: segmentPages, segmentPagesV59: segmentPagesV59, localBase: localBase, MAX_PAGES: MAX_PAGES, stepFor: stepFor, toGray: toGray, meanDiff: meanDiff, lapVar: lapVar, pickPages: pickPages, pickPagesV59: pickPagesV59 };
   if (typeof module !== 'undefined' && module.exports) module.exports = TbFrames;
   root.TbFrames = TbFrames;
 })(typeof window !== 'undefined' ? window : this);
@@ -412,6 +548,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var F = window.TbFrames;
   var THUMB = 96, SHARP_SIDE = 320, OUT_SIDE = 1600, QUALITY = 0.8;
+  var CHUNK_MAX_BYTES = 3.5 * 1024 * 1024, CHUNK_MAX_FRAMES = 10;   // tb_video_ingest の1チャンク上限
   var STAGE_CLASS = { '送信中': 'wait', '書き起こし中': 'wait', '書き起こし済み': 'done', '失敗': 'err', '中止': 'off', '取り消し済み': 'off' };
   var JOBS_SHOWN = 3;   // 「最近の読み取り」に出す数（新しい順。4件目からは出さないだけで、Drive のジョブ・ファイルはそのまま。v65〜）
   var st = null;   // {subject, pages:[{t, dataUrl, keep}], jobId, next, busy}
@@ -730,6 +867,8 @@
     L.push('めくりの基準（局所）: 普段の揺れ＝前後2秒の差の中央値。めくり＝普段×' + r.ratio + ' 以上 かつ 普段＋' + r1(r.add) + ' 以上・2コマ以上続く・1.5秒以上離す（全体の25%点 ' + r1(r.base) + '）');
     L.push('ページ数の指定: ' + (r.want ? r.want + ' → 区切り ' + (r.want - 1) + ' か所を選ぶ／選べた ' + r.flips.length + (r.short ? '／あと ' + r.short + ' 枚足りない' : '') : 'なし（自動）'));
     L.push('ページ数: ' + ver + ' ' + r.pages.length + ' / v59 ' + r59.pages.length);
+    var rej = r.rejected || { midFlip: [], blur: [], duplicate: [], flat: [] };
+    L.push('除外: めくり途中 ' + (rej.midFlip || []).length + '・ブレ ' + (rej.blur || []).length + '・重複 ' + (rej.duplicate || []).length + '・平ら ' + (rej.flat || []).length);
     L.push('ページ: ' + r.pages.map(function (p) { return r1(p.t) + (p.why && p.why !== '1枚' ? (p.why === 'パン' ? 'パ' : '半') : ''); }).join(' '));
     L.push('区切り ' + r.flips.length + '（足し＝ページ数に合わせて、めくりに届かなかった山から足した）: ' + r.flips.map(fl).join(' '));
     var un = r.cands.filter(function (c) { return !c.used; }).sort(function (a, b) { return b.ex - a.ex; }).slice(0, 20);
@@ -823,6 +962,34 @@
     var el = $(id), x = el ? parseInt(String(el.value).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10) : NaN;
     return isFinite(x) && x >= 1 ? Math.min(F.MAX_PAGES, x) : 0;
   }
+  /** 任意の開始・終了ページ範囲 → {start, end} または null */
+  function readPageRange() {
+    var sEl = $('tbStartPage'), eEl = $('tbEndPage');
+    var parse = function (el) {
+      if (!el) return 0;
+      var x = parseInt(String(el.value || '').replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }), 10);
+      return isFinite(x) && x >= 1 ? x : 0;
+    };
+    var s = parse(sEl), en = parse(eEl);
+    return (s >= 1 && en >= s && en - s <= 100) ? { start: s, end: en } : null;
+  }
+  function rejectedCounts(rej) {
+    rej = rej || {};
+    return {
+      midFlip: (rej.midFlip || []).length,
+      blur: (rej.blur || []).length,
+      duplicate: (rej.duplicate || []).length,
+      flat: (rej.flat || []).length
+    };
+  }
+  function filterSummaryText(rej) {
+    var c = rejectedCounts(rej), parts = [];
+    if (c.midFlip) parts.push('めくり途中 ' + c.midFlip + '件');
+    if (c.blur) parts.push('ブレ ' + c.blur + '件');
+    if (c.duplicate) parts.push('重複 ' + c.duplicate + '件');
+    if (c.flat) parts.push('暗すぎ/白飛び ' + c.flat + '件');
+    return parts.length ? '自動除外：' + parts.join('・') : '';
+  }
   /** シーク。途中で画面が消えて（裏に回って）失敗したら、戻るのを待って動画を読み直し、同じ場所からもう一度 */
   function seekR(v, t, file, my) {
     var h0 = hides;
@@ -840,21 +1007,31 @@
   }
   /** 選んだコマを写真にする（st.pages に入れる） */
   function cutPages(r, samples, v, file, my) {
-    st.dropped = r.dropped; st.want = r.want; st.short = r.short; st.pages = [];
+    st.dropped = r.dropped; st.want = r.want; st.short = r.short; st.rejected = r.rejected || { midFlip: [], blur: [], duplicate: [], flat: [] }; st.pages = [];
+    st.videoMeta = {
+      name: (file && file.name) ? String(file.name).slice(0, 120) : '',
+      durationSec: isFinite(v.duration) ? Math.round(v.duration * 10) / 10 : 0,
+      width: v.videoWidth || 0,
+      height: v.videoHeight || 0,
+      sampleStepSec: r.step || 0,
+      sampledFrames: samples.length,
+      flipCount: (r.flips || []).length,
+      rejected: rejectedCounts(st.rejected)
+    };
     try { st.dbgData = buildDbg(samples, r); } catch (e) { st.dbgData = null; }
     diag.move = '局所 普段×' + r.ratio + '・+' + r.add.toFixed(1) + (r.want ? '・指定 ' + r.want : '');
     if (!r.pages.length) st.diag = diagText(v);   // 見つからなかったときの手がかり（真っ黒なら描けていない）
     var k = 0;
-    $('tbWorkText').textContent = 'ページの写真を作っています… 0 / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
+    $('tbWorkText').textContent = '動画からコマを切り出しています… 0 / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
     function shot() {
       if (my !== cancelRun) throw new Error('cancel');
       if (k >= r.pages.length) return;
       var p = r.pages[k++];
       return seekR(v, p.t, file, my).then(function () {
         if (my !== cancelRun) throw new Error('cancel');
-        st.pages.push({ t: p.t, dataUrl: draw(v, OUT_SIDE).toDataURL('image/jpeg', QUALITY), keep: true });
+        st.pages.push({ t: p.t, sharp: Math.round((p.sharp || 0) * 10) / 10, dataUrl: draw(v, OUT_SIDE).toDataURL('image/jpeg', QUALITY), keep: true });
         $('tbBar').style.width = (90 + Math.round(k / r.pages.length * 10)) + '%';
-        $('tbWorkText').textContent = 'ページの写真を作っています… ' + k + ' / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
+        $('tbWorkText').textContent = '動画からコマを切り出しています… ' + k + ' / ' + r.pages.length + 'ページ。' + WAIT_NOTE;
         return shot();
       });
     }
@@ -871,8 +1048,8 @@
   }
 
   function analyze(file) {
-    var my = ++cancelRun, subject = $('tbSubject').value, want = readPages('tbPages');
-    st = { subject: subject, pages: [], busy: 'cut' };
+    var my = ++cancelRun, subject = $('tbSubject').value, want = readPages('tbPages'), pageRange = readPageRange();
+    st = { subject: subject, pages: [], pageRange: pageRange, busy: 'cut' };
     step('tbWork'); $('tbBar').style.width = '0%'; msg(''); showDiag(''); renderDbg(null);
     $('tbWorkText').textContent = '動画を読み込んでいます…（' + WAIT_NOTE + '）';
     wakeOn();
@@ -962,6 +1139,12 @@
     if (can && document.activeElement !== $('tbRePages')) $('tbRePages').value = st.want || '';
     showDiag(st.pages.length ? '' : st.diag || '');
     $('tbRevInfo').textContent = st.info ? '動画 ' + st.info : '';
+    var fi = $('tbFilterInfo');
+    if (fi) {
+      var ft = filterSummaryText(st.rejected);
+      fi.textContent = ft;
+      fi.classList.toggle('hidden', !ft);
+    }
     $('tbGrid').innerHTML = st.pages.length ? st.pages.map(function (p, i) {
       return '<div class="tb-cell' + (p.keep ? '' : ' off') + '"><img src="' + p.dataUrl + '" alt="ページ ' + (i + 1) + '">' +
         '<span class="tb-no">' + (i + 1) + '</span><span class="tb-t">' + p.t.toFixed(1) + '秒</span>' +
@@ -993,7 +1176,20 @@
     })).then(review);
   }
 
-  // ---- 送る（開始 → 1枚ずつ → 送り終わり）。途中で失敗したら「続きから送る」
+  // ---- 送る（動画主経路：tb_video_ingest でまとめて／チャンクで送る）。途中で失敗したら「続きから送る」
+  function makeChunks(list) {
+    var chunks = [], cur = [], bytes = 0;
+    list.forEach(function (p, i) {
+      var b64Len = Math.ceil(String(p.dataUrl || '').length * 0.75);
+      if (cur.length && (cur.length >= CHUNK_MAX_FRAMES || bytes + b64Len > CHUNK_MAX_BYTES)) {
+        chunks.push(cur); cur = []; bytes = 0;
+      }
+      cur.push({ seq: i + 1, timestampSec: Math.round(p.t * 100) / 100, sharp: p.sharp || 0, image: p.dataUrl });
+      bytes += b64Len;
+    });
+    if (cur.length) chunks.push(cur);
+    return chunks;
+  }
   function send() {
     var list = kept();
     if (!list.length || st.busy) return;
@@ -1001,34 +1197,40 @@
     wakeOn();
     var h0 = hides, me = st;
     $('tbSend').disabled = true; $('tbRotate').disabled = true;
-    var sp = { subject: st.subject, count: list.length }, dg = diagForSend(list);
-    if (dg) sp.diag = dg;   // 診断の文字（保存に失敗しても API は開始を止めない）
-    var start = st.jobId ? Promise.resolve({ ok: true, jobId: st.jobId }) : api('tb_start', sp);
-    start.then(function (r) {
-      if (!r.ok) throw new Error(r.error);
-      st.jobId = r.jobId; st.next = st.next || 1;
-      function one(tries) {
-        if (st.next > list.length) return;
-        msg('送っています… ' + st.next + ' / ' + list.length + 'ページ。' + WAIT_NOTE);
-        return api('tb_page', { jobId: st.jobId, n: st.next, image: list[st.next - 1].dataUrl }).then(function (r2) {
-          if (!r2.ok) throw canceledErr(r2);
-          keepThumb(st.jobId, st.next, list[st.next - 1].dataUrl);
-          st.next++;
-          return one(0);
-        }, function (err) {
-          if (tries < 1 && !err.auth) return one(tries + 1);
-          throw err;
-        });
+    var chunks = st.chunks || (st.chunks = makeChunks(list));
+    st.chunkIdx = st.chunkIdx || 0;
+    var dg = diagForSend(list);
+    function sendChunk(tries) {
+      if (st.chunkIdx >= chunks.length) return Promise.resolve();
+      var frs = chunks[st.chunkIdx];
+      var lastSeq = frs[frs.length - 1].seq;
+      msg('動画から切り出したコマを送っています… ' + frs[0].seq + '〜' + lastSeq + ' / ' + list.length + 'ページ。' + WAIT_NOTE);
+      var payload = { totalFrames: list.length, frames: frs, final: st.chunkIdx === chunks.length - 1 };
+      if (!st.jobId) {
+        payload.subject = st.subject;
+        if (st.videoMeta) payload.video = st.videoMeta;
+        if (st.pageRange) payload.pageRange = st.pageRange;
+        if (dg) payload.diag = dg;
+      } else {
+        payload.jobId = st.jobId;
       }
-      return one(0);
-    }).then(function () {
-      return api('tb_finish', { jobId: st.jobId });
-    }).then(function (r) {
-      if (!r.ok) throw canceledErr(r);
+      return api('tb_video_ingest', payload).then(function (r) {
+        if (!r || !r.ok) throw canceledErr(r || {});
+        st.jobId = r.jobId || st.jobId;
+        frs.forEach(function (fr) { keepThumb(st.jobId, fr.seq, fr.image); });
+        st.next = lastSeq + 1;
+        st.chunkIdx++;
+        return sendChunk(0);
+      }, function (err) {
+        if (tries < 1 && !err.auth && !err.canceled) return sendChunk(tries + 1);
+        throw err;
+      });
+    }
+    sendChunk(0).then(function () {
       st.busy = '';
       wakeOff();
       step('tbDone');
-      $('tbDoneText').textContent = st.subject + ' の ' + list.length + 'ページを送りました。数分のうちに書き起こしが始まります（1ページ数十秒）。進み具合は下と、勉強 > 予想問題作成 に出ます。';
+      $('tbDoneText').textContent = st.subject + ' の動画から切り出した ' + list.length + 'ページを送りました。数分のうちに書き起こし・ページ順整理・欠け検出が始まります。進み具合は下と、勉強 > 予想問題作成 に出ます。';
       msg('');
       loadJobs('tbViewJobs');
     }).catch(function (err) {
@@ -1050,7 +1252,7 @@
         return;
       }
       wakeOff();
-      msg((off ? '画面が消えたので送信が止まりました。「続きから送る」を押してください' : '送れませんでした: ' + err.message) + (st.jobId ? '（' + (st.next - 1) + 'ページまでは届いています）' : ''), 'error');
+      msg((off ? '画面が消えたので送信が止まりました。「続きから送る」を押してください' : '送れませんでした: ' + err.message) + (st.jobId ? '（' + Math.max(0, (st.next || 1) - 1) + 'ページまでは届いています）' : ''), 'error');
       $('tbSend').disabled = false; $('tbSend').textContent = st.jobId ? '続きから送る（' + st.next + 'ページ目から）' : kept().length + 'ページを送る';
     });
   }
@@ -1097,18 +1299,30 @@
           '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retry">もう一度読ませる</button>' +
           '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
       }).join('');
-      // ページ番号が抜けている：そのページ番号を指定して撮り直す（足す）
+      // ページ番号が抜けている：そのページだけ再撮影（足す）
       var miss = j.stage === '送信中' || closed ? [] : (j.missing || []);
       var missHtml = miss.slice(0, 10).map(function (pn) {
-        return '<div class="tb-fail" data-job="' + e(j.id) + '" data-page="' + e(pn) + '"><div><b>p.' + e(pn) + '</b> が抜けています' +
+        return '<div class="tb-fail tb-miss" data-job="' + e(j.id) + '" data-page="' + e(pn) + '"><div><b>p.' + e(pn) + '</b> が欠けています' +
           (j.failed ? '<span class="muted">（書き起こせなかった写真のページかもしれません）</span>' : '') + '</div>' +
-          '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retake">撮り直す（p.' + e(pn) + ' として足す）</button></div>' +
+          '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retake">このページだけ再撮影（p.' + e(pn) + '）</button></div>' +
           '<div class="tb-fail-msg muted"></div></div>';
-      }).join('') + (miss.length > 10 ? '<div class="muted">ほかにも ' + (miss.length - 10) + 'ページ抜けています（' + miss.slice(10).map(function (x) { return 'p.' + e(x); }).join('・') + '）</div>' : '');
+      }).join('') + (miss.length > 10 ? '<div class="muted">ほかにも ' + (miss.length - 10) + 'ページ欠けています（' + miss.slice(10).map(function (x) { return 'p.' + e(x); }).join('・') + '）</div>' : '');
       var dups = (j.dups || []).length ? '<div class="muted">同じページ番号が2枚以上：' + j.dups.map(function (x) { return 'p.' + e(x); }).join('・') + '（よく読めている方を使いました）</div>' : '';
-      fails += missHtml + dups;
+      var unnum = (j.unnumbered || []).length ? '<div class="muted">ページ番号が読めなかったコマ：' + j.unnumbered.map(function (x) { return e(x) + '枚目'; }).join('・') + '</div>' : '';
+      fails += missHtml + dups + unnum;
+      var meta = [];
+      if (j.source === 'video') meta.push('動画');
+      if (j.pageRange) meta.push('p.' + e(String(j.pageRange).replace('-', '〜p.')));
+      if (j.video && j.video.rejected) {
+        var rj = j.video.rejected, rp = [];
+        if (rj.midFlip) rp.push('めくり途中' + rj.midFlip);
+        if (rj.blur) rp.push('ブレ' + rj.blur);
+        if (rj.duplicate) rp.push('重複' + rj.duplicate);
+        if (rp.length) meta.push('除外 ' + rp.join('・'));
+      }
+      var metaStr = meta.length ? '　' + meta.join('・') : '';
       return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
-        '<div class="muted">' + e(hm(j.createdAt)) + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + jobActHtml(j) + fails +
+        '<div class="muted">' + e(hm(j.createdAt)) + metaStr + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + jobActHtml(j) + fails +
         '<div class="tb-diagrec" data-job="' + e(j.id) + '"><button type="button" class="btn secondary small" data-act="diag">診断を見る</button><div class="tb-diagrec-body hidden"></div></div></div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点・新しい' + shown.length + '件。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
@@ -1266,6 +1480,12 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     $('tbOpen').onclick = open;
+    var openEp = $('tbOpenFromEp');
+    if (openEp) openEp.onclick = function () {
+      var epSel = $('epSubject'), sub = epSel ? epSel.value : '';
+      open();
+      if (sub) { var s = $('tbSubject'); if (s) { s.value = sub; syncPick(); } }
+    };
     $('tbBack').onclick = close;
     $('tbSubject').onchange = syncPick;
     ['tbShootIn', 'tbChooseIn'].forEach(function (id) {

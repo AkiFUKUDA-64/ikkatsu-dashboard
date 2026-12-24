@@ -6,7 +6,8 @@
 // ・見直し画面で「この数で切り出し直す」→ 動画を頭から見直さず、その数に
 // ・切り出し直しを「やめる」→ 前のページのまま
 // ・最近の読み取り：写真の控えが無ければ tb_thumb・「診断を見る」（tb_diag）・送るとき診断を tb_start に渡す
-// ・最近の読み取り：失敗は「14枚目」（p14 と言わない）・写真の控え（送った端末だけ）・もう一度読ませる／撮り直すは前と同じ API
+// ・動画主経路（v67）：tb_video_ingest でまとめて（大きい場合はチャンクで）送る。tb_start / tb_page / tb_finish は呼ばない
+// ・見直し画面の除外件数表示（#tbFilterInfo）・欠けページの「このページだけ再撮影（p.XX）」ボタン表示
 'use strict';
 var fs = require('fs');
 var path = require('path');
@@ -59,7 +60,7 @@ function makeEnv(opt) {
       addEventListener: function () {}, removeEventListener: function () {}, focus: function () {}, select: function () {},
       querySelectorAll: function () { return []; } };
     el.getContext = function () { return el._ctx || (el._ctx = ctx2d(el)); };
-    el.toDataURL = function () { return 'data:image/jpeg;base64,AAAA' + el._t; };
+    el.toDataURL = function () { return 'data:image/jpeg;base64,' + (opt.padData ? 'A'.repeat(opt.padData) : 'AAAA') + el._t; };
     return el;
   }
   // 偽の video
@@ -140,7 +141,7 @@ ok('ページ数なし：自動で8ページ前後・診断に基準線と「指
     assert.ok(/（自動）　v59：/.test($('tbDbgHead').textContent), $('tbDbgHead').textContent);
     assert.ok($('tbShort').classList.contains('hidden'));
     assert.ok(!$('tbRecutRow').classList.contains('hidden'), '切り出し直しの欄が出る');
-    assert.ok(env.apiCalls.indexOf('tb_start') < 0, '送っていない');
+    assert.ok(env.apiCalls.indexOf('tb_video_ingest') < 0 && env.apiCalls.indexOf('tb_start') < 0, '送っていない');
     if (process.env.SHOW) console.log($('tbDbgHead').textContent + '\n' + txt.split('\n').slice(0, 16).join('\n'));
   });
 });
@@ -241,20 +242,24 @@ ok('ページ番号が分かっている写真は「14枚目（p.148）」と併
     assert.ok(/<b>14枚目（p\.148）<\/b>/.test(box.innerHTML));
   });
 });
-ok('送った写真の控えが、書き起こせなかった写真の枠に出る（送った番号と同じ写真）', function () {
+ok('送った写真の控えが、書き起こせなかった写真の枠に出る（tb_video_ingest 一括送信・tb_page は呼ばない）', function () {
   var list = { jobs: [], checkedAt: '10:30' };
   env = makeEnv({ api: function (n, p) {
     if (n === 'tb_list') return list;
-    if (n === 'tb_start') return { ok: true, jobId: 'JOB7' };
-    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+    if (n === 'tb_video_ingest') return { ok: true, jobId: 'JOB7', stage: '書き起こし中', received: p.frames.length, expected: p.totalFrames, source: 'video' };
   } });
   var box = jobsBox(env);
   return pick(env, 8).then(function () {
     env.$('tbSend').onclick();
     return tick(200);
   }).then(function () {
-    var sent = env.apiLog.filter(function (x) { return x[0] === 'tb_page'; });
-    assert.strictEqual(sent.length, 8);
+    var ing = env.apiLog.filter(function (x) { return x[0] === 'tb_video_ingest'; });
+    assert.strictEqual(ing.length, 1, '8枚は1回でまとめて送る');
+    assert.strictEqual(ing[0][1].frames.length, 8);
+    assert.strictEqual(ing[0][1].final, true);
+    assert.strictEqual(ing[0][1].video.width, 1080);
+    assert.strictEqual(ing[0][1].video.height, 1920);
+    assert.ok(!env.apiCalls.some(function (x) { return x === 'tb_start' || x === 'tb_page' || x === 'tb_finish'; }), 'ページ単位APIは呼ばない');
     list.jobs = [failJob('JOB7', [{ n: 3 }, { n: 99 }])];
     env.win.Textbook.open();
     return tick();
@@ -330,33 +335,40 @@ ok('tb_thumb が無い古い API・通信の失敗でも「写真なし」で止
   var box = jobsBox(env);
   return loadList(env).then(function () { assert.strictEqual(box._imgs[0].textContent, '写真なし'); });
 });
-ok('送るとき、診断の文字（ページ数の指定・選んだ区切り・送ったページ・外したページ）を tb_start に渡す', function () {
-  env = makeEnv({ api: function (n) {
-    if (n === 'tb_start') return { ok: true, jobId: 'JD' };
-    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+ok('送るとき、診断の文字・動画メタを tb_video_ingest に渡す（ページ単位APIは使わない）', function () {
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_video_ingest') return { ok: true, jobId: 'JD', stage: '書き起こし中', received: p.frames.length, expected: p.totalFrames };
   } });
   return pick(env, 8).then(function () {
     var $ = env.$, dbg = $('tbDbgText').value;
     assert.ok(dbg.length > 100);
+    assert.ok(/除外: めくり途中 \d+・ブレ \d+・重複 \d+・平ら \d+/.test(dbg), '診断に除外行');
+    $('tbStartPage').value = '10'; $('tbEndPage').value = '17';
+    // pageRange は analyze 時点で読まれるので再指定して送る
+    return pick(env, 8);
+  }).then(function () {
+    var $ = env.$, dbg = $('tbDbgText').value;
     $('tbSend').onclick();
     return tick(200).then(function () {
-      var st = env.apiLog.filter(function (x) { return x[0] === 'tb_start'; });
-      assert.strictEqual(st.length, 1);
-      var d = st[0][1].diag;
-      assert.strictEqual(st[0][1].count, 8); assert.strictEqual(st[0][1].subject, '数学');
+      var ing = env.apiLog.filter(function (x) { return x[0] === 'tb_video_ingest'; });
+      assert.strictEqual(ing.length, 1);
+      var p = ing[0][1], d = p.diag;
+      assert.strictEqual(p.totalFrames, 8); assert.strictEqual(p.subject, '数学');
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(p.pageRange)), { start: 10, end: 17 });
+      assert.ok(p.video && p.video.rejected && typeof p.video.sampledFrames === 'number');
       assert.ok(typeof d === 'string' && d.indexOf(dbg) >= 0, '画面の数値そのものが入っている');
       assert.ok(/^ページ数 v6\d：8（指定 8）/.test(d), d.split('\n')[0]);
       assert.ok(/ページ数の指定: 8 → 区切り 7 か所を選ぶ／選べた 7/.test(d));
       assert.ok(/\n区切り 7/.test(d));
       assert.ok(/送ったページ: 8枚（1枚目から順に [\d. ]+ 秒）/.test(d));
       assert.ok(/見直しで外したページ: なし/.test(d));
+      assert.ok(!env.apiCalls.some(function (x) { return x === 'tb_start' || x === 'tb_page' || x === 'tb_finish'; }));
     });
   });
 });
 ok('外したページも診断に書く（送るのは残したページだけ）', function () {
-  env = makeEnv({ api: function (n) {
-    if (n === 'tb_start') return { ok: true, jobId: 'JE' };
-    if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_video_ingest') return { ok: true, jobId: 'JE', stage: '書き起こし中', received: p.frames.length, expected: p.totalFrames };
   } });
   var btns = [];
   env.$('tbGrid').querySelectorAll = function () { btns = [0, 1, 2, 3, 4, 5, 6, 7].map(function (i) { return { dataset: { i: String(i) } }; }); return btns; };
@@ -366,11 +378,11 @@ ok('外したページも診断に書く（送るのは残したページだけ�
     env.$('tbSend').onclick();
     return tick(200);
   }).then(function () {
-    var st = env.apiLog.filter(function (x) { return x[0] === 'tb_start'; })[0][1], d = st.diag;
-    assert.strictEqual(st.count, 7);
+    var p = env.apiLog.filter(function (x) { return x[0] === 'tb_video_ingest'; })[0][1], d = p.diag;
+    assert.strictEqual(p.totalFrames, 7);
+    assert.strictEqual(p.frames.length, 7);
     assert.ok(/送ったページ: 7枚/.test(d), d.slice(-300));
     assert.ok(/見直しで外したページ: 2（[\d.]+秒）/.test(d), d.slice(-300));
-    assert.strictEqual(env.apiLog.filter(function (x) { return x[0] === 'tb_page'; }).length, 7);
   });
 });
 ok('「診断を見る」：記録があれば文字とコピー、無ければ「診断の記録はありません」。もう一度押すと閉じる', function () {
@@ -514,29 +526,46 @@ ok('中止・取り消し済みの読み取り：結果を出し、直すボタ�
     assert.ok(/badge off">取り消し済み/.test(h) && /badge off">中止/.test(h));
   });
 });
-ok('送っている途中に中止された（tb_page が canceled）：残りは送らず tb_finish もしない', function () {
+ok('送っている途中に中止された（2チャンク目の tb_video_ingest が canceled）：残りは送らない', function () {
   var sentN = 0;
-  env = makeEnv({ api: function (n, p) {
+  env = makeEnv({ padData: 1200000, api: function (n, p) {
     if (n === 'tb_list') return { jobs: [], checkedAt: '' };
-    if (n === 'tb_start') return { ok: true, jobId: 'JOBC' };
-    if (n === 'tb_page') { sentN++; return p.n >= 3 ? { ok: false, canceled: true, error: 'この読み取りは中止されました' } : { ok: true }; }
-    if (n === 'tb_finish') return { ok: true };
+    if (n === 'tb_video_ingest') {
+      sentN++;
+      return sentN >= 2 ? { ok: false, canceled: true, error: 'この読み取りは中止されました' } : { ok: true, jobId: 'JOBC', stage: '送信中', received: p.frames.length, expected: p.totalFrames };
+    }
   } });
-  return pick(env, 8).then(function () { env.$('tbSend').onclick(); return tick(200); }).then(function () {
-    assert.strictEqual(sentN, 3, 'もう一度は送らない');
-    assert.ok(!env.apiLog.some(function (x) { return x[0] === 'tb_finish'; }));
+  return pick(env, 8).then(function () { env.$('tbSend').onclick(); return tick(250); }).then(function () {
+    assert.strictEqual(sentN, 2, '1チャンク目→2チャンク目で中止→再送しない');
+    assert.ok(!env.apiCalls.some(function (x) { return x === 'tb_finish' || x === 'tb_page'; }));
     assert.ok(/中止されました/.test(env.$('tbMsg').textContent), env.$('tbMsg').textContent);
     assert.ok(!env.$('tbPick').classList.contains('hidden'), '選ぶ画面に戻る');
+  });
+});
+ok('欠けページ・動画メタ・番号なしコマの表示：「このページだけ再撮影（p.XX）」ボタン', function () {
+  var j = jobAt('JV', '書き起こし済み', '2026-12-24T10:00:00+09:00', {
+    source: 'video', pageRange: '10-14',
+    video: { durationSec: 18, width: 1080, height: 1920, rejected: { midFlip: 2, blur: 1, duplicate: 3, flat: 0 } },
+    missing: ['12'], unnumbered: [5]
+  });
+  var list = { jobs: [j], checkedAt: '10:30' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return list; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var h = box.innerHTML;
+    assert.ok(/動画・p\.10〜p\.14・除外 めくり途中2・ブレ1・重複3/.test(h), h);
+    assert.ok(/<b>p\.12<\/b> が欠けています/.test(h), h);
+    assert.ok(/このページだけ再撮影（p\.12）/.test(h), h);
+    assert.ok(/ページ番号が読めなかったコマ：5枚目/.test(h), h);
   });
 });
 if (process.env.FAKE_IDB) {
   // 本物に近い IndexedDB（fake-indexeddb）で、控えが「画面を開き直しても」残ること：FAKE_IDB=<fake-indexeddb のパス> node tests/textbook_ui_test.js
   ok('IndexedDB：開き直した画面（新しい env）でも控えが読める・30日より古い控えは消える', function () {
     var idb = require(process.env.FAKE_IDB).indexedDB, list = { jobs: [], checkedAt: '' };
-    var api = function (n) {
+    var api = function (n, p) {
       if (n === 'tb_list') return list;
-      if (n === 'tb_start') return { ok: true, jobId: 'JOB9' };
-      if (n === 'tb_page' || n === 'tb_finish') return { ok: true };
+      if (n === 'tb_video_ingest') return { ok: true, jobId: 'JOB9', stage: '書き起こし中', received: p.frames.length, expected: p.totalFrames };
     };
     env = makeEnv({ api: api, indexedDB: idb });
     // 古い控えを1つ入れておく
