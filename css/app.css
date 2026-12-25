@@ -242,7 +242,25 @@ main { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 /* ホーム：あなた待ちのタップ移動 */
 .wait-list .wait-go { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 8px;
   width: 100%; padding: 6px 0; cursor: pointer; color: #0071e3; -webkit-tap-highlight-color: rgba(0,113,227,.15); }
+.wait-list .wait-go.wait-warn { color: #b3261e; font-weight: 600; }
 .wait-list .wait-go .chev { color: #8e8e93; font-size: 20px; line-height: 1; }
+.m-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #d70015; color: #fff; font-size: 12px; line-height: 18px; text-align: center; vertical-align: 1px; }
+/* 折りたたみカード（成績の進捗/区分別、懸賞の応募中、運用台帳の正常項目、自動化管理の正常項目） */
+details.gfold { padding: 0; }
+details.gfold > summary.gfold-sum { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; cursor: pointer; font-size: 17px; font-weight: 700; user-select: none; -webkit-user-select: none; }
+details.gfold > summary.gfold-sum::-webkit-details-marker { display: none; }
+details.gfold > summary.gfold-sum::after { content: '›'; font-size: 22px; font-weight: 400; color: #8e8e93; line-height: 1; transition: transform .15s; flex: none; }
+details.gfold[open] > summary.gfold-sum::after { transform: rotate(90deg); }
+details.gfold > summary.gfold-sum > span:first-child { display: flex; align-items: center; gap: 8px; }
+.gfold-mini { margin-left: auto; font-size: 13px; font-weight: 400; }
+.gfold-body { padding: 0 16px 16px; }
+.ol-fold .gfold-body { padding: 4px 12px 12px; }
+.ol-fold .ol-item { box-shadow: none; border: 1px solid #eee; }
+.ol-okbar { background: #e8f5ec; color: #1d5e31; border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.ol-badbar { background: #fde8e8; color: #b3261e; border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.tb-retry-cnt { color: #a05a00; font-weight: 600; }
+.tb-retry-wait { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #fff8eb; border-left: 3px solid #e08a00; font-size: 13px; line-height: 1.5; }
+.ib-tag.ib-tb { background: #fde8e8; color: #b3261e; }
 .jump-hl { animation: jumpHl 4s ease-out; }
 @keyframes jumpHl { 0%, 60% { box-shadow: 0 0 0 3px #ff9f0a; } 100% { box-shadow: 0 0 0 3px transparent; } }
 
@@ -664,42 +682,6 @@ a.se-name { color: #0071e3; text-decoration: none; }
 .rp-abort{margin-top:8px;font-size:13px;color:#a05a00;background:#fff4e0;border-radius:8px;padding:6px 10px;line-height:1.5}
 .card.rp-hit{box-shadow:0 0 0 3px #0071e3;transition:box-shadow .3s}
 #rmForm{margin-top:4px}
-/* 振り分け（議題#058・js/route.js）：v56 から他の画面と同じ色（白カード・#f5f5f7 背景・青 #0071e3・灰色の badge）。この画面だけの背景・ライト固定はやめた */
-.rt-lbl { display: block; font-size: 14px; color: #6e6e73; margin: 14px 0 6px; }
-.rt-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.rt-segs { display: flex; gap: 8px; }
-.rt-chip { border: 1px solid #d2d2d7; background: #fff; color: #1d1d1f; border-radius: 999px; padding: 9px 14px; font-size: 15px; cursor: pointer; font-family: inherit; }
-.rt-seg { flex: 1; padding: 10px 0; font-size: 16px; }
-.rt-chip.on { background: #0071e3; border-color: #0071e3; color: #fff; font-weight: 600; }
-.rt-check { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 15px; cursor: pointer; }
-.rt-check input { width: 20px; height: 20px; flex: none; margin: 0; }
-.rt-check b { font-weight: 600; }
-.rt-head { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-.badge.rt-pick { background: #0071e3; color: #fff; }
-.badge.rt-warn { background: #fff4e0; color: #a05a00; }
-.rt-cands { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.rt-cand { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; border: 2px solid #d2d2d7; background: #fff; border-radius: 12px; padding: 12px 14px; cursor: pointer; font-family: inherit; color: #1d1d1f; }
-.rt-cand.on { border-color: #0071e3; background: #f0f6ff; }
-.rt-cl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: #6e6e73; }
-.rt-cn { font-size: 16px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
-.rt-cf { font-size: 12px; }
-.rt-why { font-size: 14px; line-height: 1.7; margin-top: 12px; }
-.rt-why .rt-lbl { display: inline; margin: 0 8px 0 0; }
-.rt-note { display: flex; gap: 8px; align-items: baseline; font-size: 14px; line-height: 1.6; margin-top: 8px; }
-.rt-relays { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #f5f5f7; font-size: 13px; line-height: 1.7; }
-.rt-reason { margin-top: 14px; padding: 4px 12px 10px; border-radius: 10px; background: #f5f5f7; }
-.rt-count { font-size: 12px; text-align: right; margin-top: 2px; }
-.rt-memo-l { margin-top: 16px; }
-.rt-memo { width: 100%; min-height: 64px; margin-top: 8px; padding: 10px 12px; font-size: 16px; font-family: inherit; border: 1px solid #d2d2d7; border-radius: 10px; background: #fff; color: #1d1d1f; }
-.rt-copy { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.rt-btn { flex: 1 1 160px; width: auto; }
-.rt-copymsg { font-size: 13px; margin-top: 8px; }
-.rt-logmsg { font-size: 12px; margin-top: 2px; min-height: 1em; }
-.rt-logmsg.rt-logbad { color: #a05a00; }
-.rt-empty { font-size: 14px; }
-.rt-errdetail { font-size: 13px; margin-top: 4px; }
-.rt-sum { font-size: 13px; line-height: 1.6; margin-bottom: 4px; }
-@media (max-width: 380px) { .rt-cands { grid-template-columns: 1fr; } }
 /* 運用台帳（議題#060・js/ledger.js）：鮮度の札。緑＝動いている／黄＝遅れ／赤＝止まっている疑い／灰＝記録なし・停止中・廃止など／白枠＝待機中 */
 .badge.ol-green { background: #34c759; color: #fff; }
 .badge.ol-yellow { background: #ffd60a; color: #1d1d1f; }

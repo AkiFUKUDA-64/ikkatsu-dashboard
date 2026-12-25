@@ -135,12 +135,17 @@
     return min + '分';
   }
 
+  /** 異常項目か（止まっている疑い・遅れ・稼働中の記録なし・前回 ng） */
+  function isAbnormal(j) {
+    return !!(j && (j.fresh === 'stale' || j.fresh === 'late' || j.fresh === 'none' || j.ng));
+  }
+
   function render() {
     var v = view, now = Date.now(), box = $('olList');
     var errs = v.errors || {};
     if (!v.ledger) {
       box.innerHTML = '<div class="error">' + esc(errs.ledger || '台帳がありません') + '</div>';
-      $('olHead').innerHTML = ''; $('olExtra').innerHTML = '';
+      $('olHead').innerHTML = ''; $('olExtra').innerHTML = ''; $('olExtra').classList.add('hidden');
       summary(v);
       return;
     }
@@ -149,19 +154,45 @@
       var oa = a.j.fresh ? TAG[a.j.fresh].order : 4, ob = b.j.fresh ? TAG[b.j.fresh].order : 4;
       return oa - ob || a.i - b.i;
     });
-    // 上：台帳の最終確認日・未確認の数・札ごとの数
+    var badRows = rows.filter(function (r) { return isAbnormal(r.j); });
+    var okRows = rows.filter(function (r) { return !isAbnormal(r.j); });
+    var hasExtra = (v.not_in_ledger || []).length > 0 || (v.diffs || []).length > 0;
+    var hasErr = !!errs.state || (!!errs.observed && !/まだありません/.test(errs.observed));
+    var abCount = badRows.length + ((v.diffs || []).length ? 1 : 0) + ((v.not_in_ledger || []).length ? 1 : 0) + (hasErr ? 1 : 0);
+    var hasAnomaly = abCount > 0;
+    var mb = $('menuLedgerBadge');
+    if (mb) { mb.textContent = hasAnomaly ? String(abCount) : ''; mb.classList.toggle('hidden', !hasAnomaly); }
+
+    // 上：異常の有無・最終確認日・未確認の数・札ごとの数
     var unv = rows.filter(function (r) { return r.j.unverified; }).length;
     var lastReview = rows.map(function (r) { return r.it.project.reviewed_at || ''; }).sort().pop() || '';
     var counts = {};
     rows.forEach(function (r) { if (r.j.fresh) counts[r.j.fresh] = (counts[r.j.fresh] || 0) + 1; });
-    var head = '<div class="ol-stats"><span>台帳の最終確認日 <b>' + esc(lastReview || 'まだ') + '</b></span>' +
+    var head = hasAnomaly
+      ? '<div class="ol-badbar">異常があります（異常項目 ' + badRows.length + '件' + (hasExtra ? '・差分あり' : '') + '）</div>'
+      : '<div class="ol-okbar">異常はありません（全 ' + rows.length + '件 正常）</div>';
+    head += '<div class="ol-stats"><span>台帳の最終確認日 <b>' + esc(lastReview || 'まだ') + '</b></span>' +
       '<span>未確認 <b>' + unv + '件</b></span></div>';
     head += '<div class="ol-counts">' + Object.keys(TAG).filter(function (k) { return counts[k]; })
       .sort(function (a, b) { return TAG[a].order - TAG[b].order; })
       .map(function (k) { return '<span class="ol-pair">' + badge(k) + '<span class="ol-cnt">' + counts[k] + '</span></span>'; }).join('') + '</div>';
     $('olHead').innerHTML = head;
-    box.innerHTML = rows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('') ||
-      '<div class="muted">台帳にプロジェクトがありません</div>';
+
+    // 異常のときだけ対象カードを展開表示。正常項目（および全件正常時）は初期折りたたみで場所を取らない
+    var listHtml = '';
+    if (!rows.length) {
+      listHtml = '<div class="muted">台帳にプロジェクトがありません</div>';
+    } else if (!hasAnomaly) {
+      listHtml = '<details class="card gfold ol-fold" id="olNormalFold"><summary class="gfold-sum"><span>すべての項目を表示（' + rows.length + '件）</span></summary><div class="gfold-body">' +
+        rows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('') + '</div></details>';
+    } else {
+      listHtml = badRows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('');
+      if (okRows.length) {
+        listHtml += '<details class="card gfold ol-fold" id="olNormalFold"><summary class="gfold-sum"><span>正常な項目を表示（' + okRows.length + '件）</span></summary><div class="gfold-body">' +
+          okRows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('') + '</div></details>';
+      }
+    }
+    box.innerHTML = listHtml;
     box.querySelectorAll('.ol-ack').forEach(function (b) { b.onclick = function () { ack(b.dataset.id, Number(b.dataset.rev), b); }; });
 
     // 下：台帳にないもの・食い違い（表示だけ。通知は統合管理）
@@ -242,5 +273,5 @@
     $('olReload').onclick = function () { load(true); };
   });
 
-  window.Ledger = { open: function () { load(false); }, _judge: judge, _parse: parseTime, _ago: agoText, TAG: TAG };
+  window.Ledger = { open: function () { load(false); }, _judge: judge, _isAbnormal: isAbnormal, _parse: parseTime, _ago: agoText, TAG: TAG };
 })();

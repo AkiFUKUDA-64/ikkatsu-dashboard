@@ -6,10 +6,12 @@
   var ROUTES = {
     meeting:      { page: '会議', list: 'meetList', find: meetingCard },
     sweep:        { page: '自動化', tab: 'sweep', list: 'swList' },
-    sweep_won:    { page: '自動化', tab: 'sweep', list: 'seList', find: function () { return document.querySelector('#seList .se-card.won') || document.getElementById('seSection'); } },
+    sweep_won:    { page: '自動化', tab: 'sweep', list: 'seList', find: sweepWonCard },
     sweep_post:   { page: '自動化', tab: 'sweep', list: 'spList', find: function () { return document.getElementById('spSection'); } },
-    report:       { page: '勉強', tab: 'report' },
+    report:       { page: '勉強', tab: 'report', find: reportCard },
     exam_predict: { page: '勉強', tab: 'ep' },
+    textbook:     { page: '勉強', tab: 'ep', find: textbookCard },
+    ops_ledger:   { page: '運用台帳', list: 'olList', find: firstCard('ledgerPage') },
     grad:         { page: '院試', tab: 'checkin', list: 'gradBody', find: firstCard('gradBody') },
     dev:          { page: '開発', list: 'devBody' },
     dashboard:    { page: '開発', list: 'devBody' },
@@ -24,13 +26,34 @@
     var n = meetingNum(item.label);
     return n ? document.getElementById('mt' + n) : null;
   }
+  function reportCard(item) {
+    var rpt = item && item.rpt ? String(item.rpt) : '';
+    if (!rpt && item && item.label) { var m = String(item.label).match(/\b(RPT-\d+|[A-Z]+\d+)\b/); if (m) rpt = m[1]; }
+    return (rpt && document.getElementById('rp' + rpt.replace(/\W/g, ''))) || document.getElementById('rpList');
+  }
+  function textbookCard(item) {
+    if (item && item.jobId) {
+      var rows = document.querySelectorAll('#tbJobs .tb-job[data-job]');
+      for (var i = 0; i < rows.length; i++) if (rows[i].dataset.job === item.jobId) return rows[i];
+    }
+    return document.getElementById('tbSection');
+  }
+  function sweepWonCard() {
+    var sec = document.getElementById('seSection');
+    if (sec && sec.tagName === 'DETAILS') sec.open = true;
+    return document.querySelector('#seList .se-won, #seList .se-card.won') || sec;
+  }
   function firstCard(id) { return function () { var b = document.getElementById(id); return b && b.querySelector('section.card'); }; }
-  // 自動化の一覧：項目名がラベルに含まれるカード
+  // 自動化の一覧：項目名がラベルに含まれるカード（畳まれていれば開く）
   function autoCard(item) {
     var cards = document.querySelectorAll('#autoList section.card');
     for (var i = 0; i < cards.length; i++) {
       var nm = (cards[i].querySelector('.name') || {}).textContent || '';
-      if (nm && String(item.label).indexOf(nm) >= 0) return cards[i];
+      if (nm && String(item.label).indexOf(nm) >= 0) {
+        var det = cards[i].closest && cards[i].closest('details');
+        if (det) det.open = true;
+        return cards[i];
+      }
     }
     return null;
   }

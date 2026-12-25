@@ -47,7 +47,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     var page = b.dataset.page;
     curGroup = b.classList.contains('msub') ? (b.dataset.group || page) : null;   // 運用台帳は「自動化」の中
     document.getElementById('subTitle').textContent = page;
-    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '振り分け', '運用台帳', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
+    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '運用台帳', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
     document.getElementById('aiPage').classList.toggle('hidden', page !== 'AI活用');
     if (page === 'AI活用' && window.AiTips) AiTips.open(b.dataset.tab);
     document.getElementById('gradPage').classList.toggle('hidden', page !== '院試');
@@ -55,8 +55,6 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     document.getElementById('studyPage').classList.toggle('hidden', page !== '勉強');
     document.getElementById('autoPage').classList.toggle('hidden', page !== '自動化');
     document.getElementById('meetPage').classList.toggle('hidden', page !== '会議');
-    document.getElementById('routePage').classList.toggle('hidden', page !== '振り分け');
-    if (page === '振り分け' && window.Route) Route.open();
     document.getElementById('ledgerPage').classList.toggle('hidden', page !== '運用台帳');
     if (page === '運用台帳' && window.Ledger) Ledger.open();
     // 自動化・勉強はメニューで選んだタブを開く（タブを開くと中身を読む）
@@ -122,65 +120,21 @@ function renderHome(items) {
 // ---- 勉強：予想問題 ----
 function loadExamSubjects(force) {
   if (window.Textbook) Textbook.loadJobs();
-  var list = document.getElementById('epList');
-  list.className = 'muted'; list.textContent = '読み込み中…';
+  var sel = document.getElementById('epSubject'), out = document.getElementById('epResult');
   RUN.withForce(force === true)
     .withSuccessHandler(function (subjects) {
-      var sel = document.getElementById('epSubject');
       var cur = sel.value;
       sel.innerHTML = '<option value="">選んでください</option>' + subjects.map(function (s) {
         return '<option value="' + esc(s.name) + '">' + esc(s.name) + '</option>';
       }).join('');
       sel.value = cur;
-      list.className = '';
-      list.innerHTML = subjects.map(function (s) {
-        var right = s.deliverable
-          ? '<span class="eprt"><button class="btn small" data-epread="' + esc(s.name) + '">読む</button>' +
-            '<a href="' + esc(s.deliverable.url) + '" target="_blank" rel="noopener" class="epdrive">Drive</a>' +
-            '<span class="epupd">' + esc(s.deliverable.updated) + '</span></span>'
-          : '<span class="muted">まだありません</span>';
-        return '<div class="subj"><span>' + esc(s.name) + '</span>' + right + '</div>';
-      }).join('') || '<span class="muted">科目フォルダがありません</span>';
-      list.querySelectorAll('[data-epread]').forEach(function (b) {
-        b.onclick = function () { openExamDoc(b.dataset.epread); };
-      });
     })
     .withFailureHandler(function (err) {
-      list.className = 'error'; list.textContent = '読み込みに失敗しました: ' + err.message;
+      sel.innerHTML = '<option value="">読み込めませんでした</option>';
+      if (out) { out.className = 'error'; out.textContent = '科目一覧の読み込みに失敗しました: ' + err.message; }
     })
     .getExamSubjects();
 }
-document.getElementById('epReload').onclick = function () { loadExamSubjects(true); };
-
-// 作成済みの予想問題を画面の中で読む（Markdown と数式を整えて表示。Drive には書き込まない）
-function openExamDoc(subject) {
-  var view = document.getElementById('epView'), body = document.getElementById('epViewBody');
-  document.getElementById('epViewTitle').textContent = '予想問題：' + subject;
-  document.getElementById('epViewMeta').textContent = '';
-  body.className = 'mddoc muted'; body.textContent = '読み込み中…';
-  view.classList.remove('hidden');
-  document.body.classList.add('noscroll');
-  view.scrollTop = 0;
-  MdView.libs().catch(function () {});   // 中身を待つ間に表示用の部品も読み込んでおく
-  RUN
-    .withSuccessHandler(function (r) {
-      if (view.classList.contains('hidden')) return;
-      if (!r || !r.ok) { body.className = 'mddoc error'; body.textContent = (r && r.error) || '読み込めませんでした'; return; }
-      document.getElementById('epViewMeta').textContent = '更新 ' + r.updated;
-      MdView.render(body, r.text).then(function () { body.className = 'mddoc'; }).catch(function (e) {
-        body.className = 'mddoc'; body.innerHTML = '<p class="error">' + esc(e.message) + '（そのまま表示します）</p><pre>' + esc(r.text) + '</pre>';
-      });
-    })
-    .withFailureHandler(function (err) { body.className = 'mddoc error'; body.textContent = '読み込みに失敗しました: ' + err.message; })
-    .getExamDoc({ subject: subject });
-}
-function closeExamDoc() {
-  var view = document.getElementById('epView');
-  view.classList.add('hidden');
-  document.body.classList.remove('noscroll');
-  document.getElementById('epViewBody').textContent = '';   // 中身は閉じたら消す
-}
-document.getElementById('epViewClose').onclick = closeExamDoc;
 
 document.getElementById('epSend').onclick = function () {
   var btn = this, out = document.getElementById('epResult');
@@ -198,7 +152,7 @@ document.getElementById('epSend').onclick = function () {
       if (r.ok) {
         out.className = 'ok';
         out.textContent = '受け付けました: ' + r.subject + '（' + (r.mode === 'api' ? 'APIで即作成' : '高品質・モニター方式') +
-          '）。完成すると「作成済みの予想問題」にリンクが出ます（「更新」で確認）。';
+          '）。完成すると Drive の「AI管理/予想問題」フォルダに保存されます。';
       } else {
         out.className = 'error'; out.textContent = r.error;
       }
@@ -221,7 +175,7 @@ function loadAutomations(force) {
       late.classList.toggle('zero', r.lateCount === 0);
       sum.textContent = r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）';
       var label = { late: '遅れ', ok: '正常', none: '−' };
-      document.getElementById('autoList').innerHTML = r.items.map(function (i) {
+      var cardHtml = function (i) {
         var last = i.lastRun ? (esc(i.ago) + '（' + esc(i.lastRun) + '）') : '記録なし';
         return '<section class="card auto ' + i.judge + '">' +
           '<div class="top"><span class="name">' + esc(i.name) + '</span>' +
@@ -230,7 +184,15 @@ function loadAutomations(force) {
           (i.nextAction ? '<br>次の予定: ' + esc(i.nextAction) : '') +
           (i.status && i.status !== 'ok' ? '<br><span class="warn">状態: ' + esc(i.status) + '</span>' : '') +
           '</div></section>';
-      }).join('') || '<p class="muted">自動化の項目がありません</p>';
+      };
+      var bad = (r.items || []).filter(function (i) { return i.judge === 'late' || (i.status && i.status !== 'ok'); });
+      var okItems = (r.items || []).filter(function (i) { return !(i.judge === 'late' || (i.status && i.status !== 'ok')); });
+      var html = bad.map(cardHtml).join('');
+      if (okItems.length) {
+        html += '<details class="card gfold"><summary class="gfold-sum"><span>正常な自動化を表示（' + okItems.length + '件）</span></summary><div class="gfold-body">' +
+          okItems.map(cardHtml).join('') + '</div></details>';
+      }
+      document.getElementById('autoList').innerHTML = html || '<p class="muted">自動化の項目がありません</p>';
     })
     .withFailureHandler(function (err) {
       sum.className = 'error'; sum.textContent = '読み込みに失敗しました: ' + err.message;
@@ -326,6 +288,8 @@ function renderGrades() {
   var earned = credits(all, function (c) { return graded(c) && c.grade !== 'F'; });
   var taking = credits(all, function (c) { return !graded(c); });
   var rest = Math.max(0, req - earned - taking);
+  var progMini = document.getElementById('gProgMini');
+  if (progMini) progMini.textContent = '修得 ' + earned + ' / ' + req + '単位';
   document.getElementById('gProgText').innerHTML =
     '修得 <b>' + earned + '</b> / ' + req + '単位（' + (earned / req * 100).toFixed(1) + '%）・履修中込み ' +
     (earned + taking) + '単位（' + ((earned + taking) / req * 100).toFixed(1) + '%）';
@@ -1603,51 +1567,6 @@ function bindMeetCard(m) {
     }, restore);
   };
 }
-
-// ---- 会議：発議 ----
-var MP_FIELDS = ['mpTitle', 'mpBackground', 'mpAsk', 'mpConstraints', 'mpDeadline'];
-document.getElementById('mpSend').onclick = function () {
-  var btn = this, out = document.getElementById('mpResult');
-  var v = function (id) { return document.getElementById(id).value.trim(); };
-  var req = { title: v('mpTitle'), background: v('mpBackground'), ask: v('mpAsk'),
-              constraints: v('mpConstraints'), deadline: v('mpDeadline') };
-  if (!req.title) { setMsg(out, 'error', '議題タイトルを入れてください'); return; }
-  if (!req.ask) { setMsg(out, 'error', '「決めてほしいこと」を入れてください'); return; }
-  var msg = '議題: ' + req.title + '\n決めてほしいこと: ' + req.ask +
-    (req.deadline ? '\n判断期限: ' + req.deadline : '') + '\n\nこの内容で発議します（本物の議題になります）。よいですか？';
-  // AI活用カードから下書きを開いたときは ai_tips_propose で送る（1日5件を確かめてから同じ発議をする）
-  var fromAi = window.AiTips && AiTips.pendingId();
-  if (fromAi) msg = msg.replace('\n\nこの内容で', '\n（AI活用カードから。今日の件数に数えます）\n\nこの内容で');
-  askConfirm(msg, '発議する', function () {
-    btn.disabled = true;
-    setMsg(out, 'muted', '送信中…');
-    if (fromAi) {
-      AiTips.proposeSend(req).then(function (r) {
-        btn.disabled = false;
-        if (r.ok) {
-          MP_FIELDS.forEach(function (id) { document.getElementById(id).value = ''; });
-          setMsg(out, 'ok', '発議しました' + (r.num ? '（議題#' + r.num + '）' : '') + '。AI活用から今日はあと' + r.left + '件');
-        } else setMsg(out, 'error', r.error);
-      }, function (err) { btn.disabled = false; setMsg(out, 'error', '送信に失敗しました: ' + err.message); });
-      return;
-    }
-    RUN
-      .withSuccessHandler(function (r) {
-        btn.disabled = false;
-        if (r.ok) {
-          MP_FIELDS.forEach(function (id) { document.getElementById(id).value = ''; });
-          setMsg(out, 'ok', '発議しました' + (r.num ? '（議題#' + r.num + '）' : ''));
-        } else {
-          setMsg(out, 'error', r.error);
-        }
-      })
-      .withFailureHandler(function (err) {
-        btn.disabled = false;
-        setMsg(out, 'error', '送信に失敗しました: ' + err.message);
-      })
-      .submitMeetingPropose(req);
-  });
-};
 
 // ---- 自動化：タブ切替（管理 / 懸賞 / 集中ガード） ----
 document.querySelectorAll('#autoTabs button').forEach(function (b) {

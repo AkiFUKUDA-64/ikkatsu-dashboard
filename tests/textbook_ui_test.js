@@ -682,6 +682,25 @@ ok('jobsHtml：写真差し込みラベル・番号推定件数・突き合わ�
     assert.ok(/突き合わせ不一致：投入 5枚に対し反映 4件（不足 1件）/.test(h), h);
   });
 });
+ok('jobsHtml：自動再試行待ち中は「自動再試行待ち」を出し、最終失敗時は自動再試行回数を添える', function () {
+  var jRetrying = jobAt('JR', '書き起こし中', '2026-12-25T11:00:00+09:00', {
+    ok: 1, received: 2, retrying: 1, failed: 0, failedPages: [], failedDetail: [],
+    retryingDetail: [{ n: 2, autoRetries: 1, maxAutoRetries: 3, nextRetryAt: '2026-12-25T11:05:00+09:00', error: 'Gemini が応答しませんでした（HTTP 503）', pageNumber: '12' }]
+  });
+  var jFinalFail = jobAt('JF', '失敗', '2026-12-25T10:00:00+09:00', {
+    ok: 0, received: 1, retrying: 0, failed: 1, failedPages: [1],
+    failedDetail: [{ n: 1, error: 'Gemini が応答しませんでした（HTTP 503）', retries: 0, retakes: 0, pageNumber: '99', autoRetries: 3 }]
+  });
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return { jobs: [jRetrying, jFinalFail], checkedAt: '11:01' }; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var h = box.innerHTML;
+    assert.ok(/自動再試行待ち 1/.test(h), h);
+    assert.ok(/一時エラーのため自動再試行待ち（1\/3回・次 12\/25 11:05 ごろ）/.test(h), h);
+    assert.ok(/data-job="JR"/.test(h), 'ジャンプ用の data-job 属性が付く');
+    assert.ok(/自動再試行 3回後も失敗/.test(h), h);
+  });
+});
 if (process.env.FAKE_IDB) {
   // 本物に近い IndexedDB（fake-indexeddb）で、控えが「画面を開き直しても」残ること：FAKE_IDB=<fake-indexeddb のパス> node tests/textbook_ui_test.js
   ok('IndexedDB：開き直した画面（新しい env）でも控えが読める・30日より古い控えは消える', function () {

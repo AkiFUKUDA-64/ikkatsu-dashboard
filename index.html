@@ -12,26 +12,24 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=69">
+  <link rel="stylesheet" href="css/app.css?v=70">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=69"></script>
-  <script src="js/api.js?v=69"></script>
-  <script src="js/auth.js?v=69"></script>
-  <script src="js/app.js?v=69"></script>
-  <script src="js/camera.js?v=69"></script>
-  <script src="js/scores.js?v=69"></script>
-  <script src="js/jump.js?v=69"></script>
-  <script src="js/update.js?v=69"></script>
-  <script src="js/mdview.js?v=69"></script>
-  <script src="js/aitips.js?v=69"></script>
-  <script src="js/inbox.js?v=69"></script>
-  <script src="js/sweepposts.js?v=69"></script>
-  <script src="js/textbook.js?v=69"></script>
-  <script src="js/sweepentries.js?v=69"></script>
-  <script src="js/route.js?v=69"></script>
-  <script src="js/ledger.js?v=69"></script>
-  <script src="js/notes.js?v=69" defer></script>
-  <script src="js/dash.js?v=69" defer></script>
+  <script src="config.js?v=70"></script>
+  <script src="js/api.js?v=70"></script>
+  <script src="js/auth.js?v=70"></script>
+  <script src="js/app.js?v=70"></script>
+  <script src="js/camera.js?v=70"></script>
+  <script src="js/scores.js?v=70"></script>
+  <script src="js/jump.js?v=70"></script>
+  <script src="js/update.js?v=70"></script>
+  <script src="js/aitips.js?v=70"></script>
+  <script src="js/inbox.js?v=70"></script>
+  <script src="js/sweepposts.js?v=70"></script>
+  <script src="js/textbook.js?v=70"></script>
+  <script src="js/sweepentries.js?v=70"></script>
+  <script src="js/ledger.js?v=70"></script>
+  <script src="js/notes.js?v=70" defer></script>
+  <script src="js/dash.js?v=70" defer></script>
 </head>
 <body>
 <header>
@@ -40,12 +38,11 @@
   <nav id="menu">
     <button id="menuHome">ホーム</button>
     <button data-page="会議">会議</button>
-    <button data-page="振り分け">振り分け</button>
     <div class="mgroup">自動化</div>
     <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
     <button class="msub rules-label" data-page="自動化" data-tab="rules">ルール</button>
-    <button class="msub" data-page="運用台帳" data-group="自動化">台帳</button>
+    <button class="msub" data-page="運用台帳" data-group="自動化">台帳<span id="menuLedgerBadge" class="m-badge hidden"></span></button>
     <div class="mgroup">勉強</div>
     <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
     <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
@@ -159,11 +156,6 @@
       <div id="tbJobs" class="muted">読み込み中…</div>
       <button id="tbJobsReload" class="btn secondary">更新</button>
     </section>
-    <section class="card">
-      <h2>作成済みの予想問題</h2>
-      <div id="epList" class="muted">読み込み中…</div>
-      <button id="epReload" class="btn secondary">更新</button>
-    </section>
     </div>
 
     <div id="gradeTab" class="hidden">
@@ -180,16 +172,20 @@
           <div class="bar thick"><span id="gGauge" style="background:#0071e3;width:0"></span></div>
           <div id="gCumNote" class="muted" style="font-size:13px;margin-top:6px"></div>
         </section>
-        <section class="card">
-          <h2>卒業までの進捗</h2>
-          <div id="gProgText" style="font-size:15px"></div>
-          <div class="bar thick" id="gProgBar"></div>
-          <div class="legend" id="gProgLegend"></div>
-        </section>
-        <section class="card">
-          <h2>区分別の単位</h2>
-          <div id="gCats"></div>
-        </section>
+        <details class="card gfold" id="gProgCard">
+          <summary class="gfold-sum"><span>卒業までの進捗</span><span id="gProgMini" class="gfold-mini muted"></span></summary>
+          <div class="gfold-body">
+            <div id="gProgText" style="font-size:15px"></div>
+            <div class="bar thick" id="gProgBar"></div>
+            <div class="legend" id="gProgLegend"></div>
+          </div>
+        </details>
+        <details class="card gfold" id="gCatsCard">
+          <summary class="gfold-sum"><span>区分別の単位</span></summary>
+          <div class="gfold-body">
+            <div id="gCats"></div>
+          </div>
+        </details>
         <div class="tabs small" id="gSemTabs"></div>
         <div id="gSem"></div>
         <section class="card gfoot" id="gFoot"></section>
@@ -205,22 +201,6 @@
       <div id="meetNotice" class="hidden" style="margin-top:10px;font-size:14px" role="status"></div>
     </section>
     <div id="meetList"></div>
-    <section class="card">
-      <h2>議題を出す（発議）</h2>
-      <div id="mpFromAi" class="ait-from hidden" role="status"></div>
-      <label class="field" for="mpTitle">議題タイトル<span class="req">必須</span></label>
-      <input type="text" id="mpTitle" maxlength="80">
-      <label class="field" for="mpBackground">背景・前提</label>
-      <textarea id="mpBackground"></textarea>
-      <label class="field" for="mpAsk">決めてほしいこと<span class="req">必須</span></label>
-      <textarea id="mpAsk"></textarea>
-      <label class="field" for="mpConstraints">制約・条件</label>
-      <textarea id="mpConstraints"></textarea>
-      <label class="field" for="mpDeadline">判断期限（任意）</label>
-      <input type="date" id="mpDeadline">
-      <button id="mpSend" class="btn">発議する</button>
-      <div id="mpResult" class="muted" style="margin-top:10px;font-size:14px"></div>
-    </section>
   </div>
 
   <div id="gradPage" class="hidden">
@@ -312,27 +292,7 @@
     </section>
   </div>
 
-  <!-- 振り分け（議題#058・js/route.js）。規則表は Drive が正本（API の routing_rules）。提案を出すだけで、担当は本人が選ぶ。コピーした回だけ記録 -->
-  <div id="routePage" class="hidden">
-    <section class="card">
-      <h2>振り分け <span class="badge">提案だけ</span></h2>
-      <div class="rt-lbl">種別</div>
-      <div id="rtTypes" class="rt-chips"></div>
-      <div class="rt-lbl">重さ</div>
-      <div id="rtWeights" class="rt-segs"></div>
-      <div class="rt-lbl">上書き</div>
-      <label class="rt-check"><input type="checkbox" id="rtToday"><span><b>today</b>　<span id="rtTodayWhen">期限が今日中</span></span></label>
-      <label class="rt-check"><input type="checkbox" id="rtFixed"><span><b>fixed_context</b>　<span id="rtFixedWhen">固定文脈あり</span></span></label>
-    </section>
-    <section class="card" id="rtResult"></section>
-    <section class="card">
-      <div id="rtSummary" class="muted rt-sum"></div>
-      <div id="rtNote" class="muted rt-sum"></div>
-      <button id="rtReload" class="btn secondary">更新</button>
-    </section>
-  </div>
-
-  <!-- 運用台帳（議題#060・js/ledger.js）。API の ops_view（台帳＋実績＋state）を読み、鮮度の札は画面で毎回計算する。編集は「確認した」ボタンだけ -->
+  <!-- 運用台帳（議題#060・js/ledger.js）。異常がある項目だけ上に出し、正常な項目は畳む -->
   <div id="ledgerPage" class="hidden">
     <section class="card">
       <h2>運用台帳 <span class="badge">確認だけ</span></h2>
@@ -371,16 +331,6 @@
     </div>
 
     <div id="sweepTab" class="hidden">
-      <section class="card" id="seSection">
-        <h2>応募中 <span id="seCount" class="count zero">…</span></h2>
-        <div id="seMsg" class="muted"></div>
-        <div id="seList" class="muted">読み込み中…</div>
-      </section>
-      <section class="card" id="spSection">
-        <h2>投稿予定 <span id="spCount" class="count zero">…</span></h2>
-        <div id="spMsg" class="muted"></div>
-        <div id="spList" class="muted">読み込み中…</div>
-      </section>
       <section class="card">
         <h2>応募候補 <span id="swCount" class="count zero">…</span></h2>
         <div id="swSummary" class="muted" style="font-size:14px">読み込み中…</div>
@@ -390,6 +340,18 @@
         <div id="swResult" class="muted" style="margin-top:10px;font-size:14px"></div>
         <button id="swReload" class="btn secondary">更新</button>
       </section>
+      <section class="card" id="spSection">
+        <h2>投稿予定 <span id="spCount" class="count zero">…</span></h2>
+        <div id="spMsg" class="muted"></div>
+        <div id="spList" class="muted">読み込み中…</div>
+      </section>
+      <details class="card gfold" id="seSection">
+        <summary class="gfold-sum"><span>応募中 <span id="seCount" class="count zero">…</span></span></summary>
+        <div class="gfold-body">
+          <div id="seMsg" class="muted"></div>
+          <div id="seList" class="muted">読み込み中…</div>
+        </div>
+      </details>
     </div>
 
 
@@ -563,10 +525,6 @@
     </div>
   </div>
 </div>
-<div id="epView" class="mdview hidden" role="dialog" aria-label="予想問題">
-    <div class="mdbar"><button id="epViewClose" class="btn secondary small">← 閉じる</button><div><div id="epViewTitle"></div><div id="epViewMeta" class="muted"></div></div></div>
-    <div id="epViewBody" class="mddoc"></div>
-  </div>
   <div id="updToast" class="updtoast hidden" role="status"></div>
 </body>
 </html>

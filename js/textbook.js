@@ -1462,14 +1462,23 @@
     return shown.map(function (j) {
       var closed = j.stage === '中止' || j.stage === '取り消し済み';
       var nums = j.stage === '送信中' ? '届いた ' + j.received + ' / ' + j.expected
-        : '書き起こし ' + j.ok + ' / ' + j.received + (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + failList(j).map(function (f) { return nthLabel(f.n, f.pageNumber); }).join('・') + '）</span>' : '');
-      // 書き起こせなかった写真：もう一度読ませる・撮り直す（送っている途中は出さない）
+        : '書き起こし ' + j.ok + ' / ' + j.received +
+          (j.retrying ? '・<span class="tb-retry-cnt">自動再試行待ち ' + j.retrying + '</span>' : '') +
+          (j.failed ? '・<span class="error">失敗 ' + j.failed + '（' + failList(j).map(function (f) { return nthLabel(f.n, f.pageNumber); }).join('・') + '）</span>' : '');
+      var rl = j.stage === '書き起こし中' ? (j.retryingDetail || []) : [];
+      var retryHtml = rl.length ? '<div class="tb-retry-wait">' + rl.map(function (rt) {
+        var nextHm = rt.nextRetryAt ? hm(rt.nextRetryAt) : '';
+        return '<div><b>' + nthLabel(rt.n, rt.pageNumber) + '</b>：一時エラーのため自動再試行待ち（' + e(rt.autoRetries) + '/' + e(rt.maxAutoRetries || 3) + '回' + (nextHm ? '・次 ' + e(nextHm) + ' ごろ' : '') + '）' +
+          (rt.error ? '<span class="muted"> — ' + e(rt.error) + '</span>' : '') + '</div>';
+      }).join('') + '</div>' : '';
+      // 書き起こせなかった写真：もう一度読ませる・撮り直す（送っている途中・自動再試行待ちは出さない）
       // 番号は動画から切り出した順番（何枚目）。書き起こせていないので、教科書のページ番号はふつう分からない
       var fl = j.stage === '送信中' || closed ? [] : (j.failedDetail || []);
-      var fails = (fl.length ? '<div class="muted tb-fail-note">「○枚目」は動画から切り出した順番です（教科書のページ番号ではありません）</div>' : '') + fl.map(function (f) {
+      var fails = retryHtml + (fl.length ? '<div class="muted tb-fail-note">「○枚目」は動画から切り出した順番です（教科書のページ番号ではありません）</div>' : '') + fl.map(function (f) {
         return '<div class="tb-fail" data-job="' + e(j.id) + '" data-n="' + f.n + '"><div class="tb-fail-row">' +
           '<div class="tb-fail-img" data-job="' + e(j.id) + '" data-n="' + f.n + '"></div>' +
           '<div><b>' + nthLabel(f.n, f.pageNumber) + '</b> の写真を書き起こせませんでした' +
+          (f.autoRetries ? '<span class="muted">（自動再試行 ' + e(f.autoRetries) + '回後も失敗）</span>' : '') +
           (f.error ? '<span class="muted">：' + e(f.error) + '</span>' : '') + '</div></div>' +
           '<div class="tb-fail-btns"><button type="button" class="btn secondary small" data-act="retry">もう一度読ませる</button>' +
           '<button type="button" class="btn secondary small" data-act="retake">撮り直す</button></div><div class="tb-fail-msg muted"></div></div>';
@@ -1510,7 +1519,7 @@
         if (rp.length) meta.push('除外 ' + rp.join('・'));
       }
       var metaStr = meta.length ? '　' + meta.join('・') : '';
-      return '<div class="tb-job"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
+      return '<div class="tb-job" data-job="' + e(j.id) + '"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
         '<div class="muted">' + e(hm(j.createdAt)) + metaStr + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + jobActHtml(j) + fails +
         '<div class="tb-diagrec" data-job="' + e(j.id) + '"><button type="button" class="btn secondary small" data-act="diag">診断を見る</button><div class="tb-diagrec-body hidden"></div></div></div>';
     }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点・新しい' + shown.length + '件。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';

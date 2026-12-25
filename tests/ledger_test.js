@@ -386,4 +386,59 @@ if (dump > 0) {
   fs.writeFileSync(process.argv[dump + 1], JSON.stringify(c.getOpsView(), null, 2));
   console.log('ops_view を書き出しました: ' + process.argv[dump + 1]);
 }
+
+console.log('運用台帳の異常抽出（olAnomaliesForInbox_）');
+ok('異常があるときだけ抽出し、OPS_VIEW_COUNTS は増やさない', function () {
+  var cntBefore = c.opsViewCounts().total;
+  c.cacheDrop_(['ops_view']);
+  var ab = c.olAnomaliesForInbox_();
+  assert.ok(ab.length > 0, '遅れ・止まっている疑い・記録なし・食い違い・台帳にない を検出');
+  assert.ok(ab.some(function (x) { return x.id === 'meal' && /止まっている疑い/.test(x.reason); }), JSON.stringify(ab));
+  assert.ok(ab.some(function (x) { return x.id === 'sweep' && /遅れ/.test(x.reason); }), JSON.stringify(ab));
+  assert.ok(ab.some(function (x) { return x.id === 'report' && /滞留/.test(x.reason); }), JSON.stringify(ab));
+  assert.ok(ab.some(function (x) { return x.id === '_diffs'; }), JSON.stringify(ab));
+  assert.ok(ab.some(function (x) { return x.id === '_not_in_ledger'; }), JSON.stringify(ab));
+  assert.strictEqual(c.opsViewCounts().total, cntBefore, 'あなた待ち用の確認では台帳閲覧回数を増やさない');
+});
+ok('全件正常（遅れ・止まり・ng・差分なし）なら空配列を返す', function () {
+  var obs = g.fileByName('ops_observed.json'), keepObs = obs.content;
+  var lgFile = g.fileByName('ops_ledger.json'), keepLg = lgFile.content;
+  var healthyLg = {
+    schema_version: 1, rev: 10, updated_at: iso(60 * MIN), updated_by: 'Muse',
+    settings: { green_factor: 2, late_factor: 4, review_days: 30, notify: true, notify_channel: '課題' },
+    projects: [
+      proj('lms', '大学課題同期', '稼働', 'scheduled', { expected_interval_min: 60, observe: [{ type: 'state_last_run', key: 'lms' }] }),
+      proj('textbook', '教科書読み取り', '稼働', 'event', { expected_interval_min: 5, observe: [{ type: 'heartbeat', key: 'textbook' }] }),
+      proj('dev', '開発', '稼働', 'manual', {}),
+      proj('old_meal', '旧献立', '廃止', 'scheduled', {})
+    ]
+  };
+  lgFile.content = JSON.stringify(healthyLg);
+  obs.content = JSON.stringify({
+    schema_version: 1, generated_at: iso(1 * MIN), ledger_rev_seen: 10,
+    runs: {
+      lms: { last_run_at: iso(20 * MIN), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(2 * MIN), source: 'heartbeat', ok: true, note: '' }
+    },
+    unknown_heartbeats: [], diffs: []
+  });
+  c.cacheDrop_(['ops_view']);
+  same(c.olAnomaliesForInbox_(), []);
+  // 前回 ng が出たら異常として検出
+  obs.content = JSON.stringify({
+    schema_version: 1, generated_at: iso(1 * MIN), ledger_rev_seen: 10,
+    runs: {
+      lms: { last_run_at: iso(20 * MIN), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(2 * MIN), source: 'heartbeat', ok: false, note: 'error' }
+    },
+    unknown_heartbeats: [], diffs: []
+  });
+  c.cacheDrop_(['ops_view']);
+  var abNg = c.olAnomaliesForInbox_();
+  assert.strictEqual(abNg.length, 1);
+  assert.strictEqual(abNg[0].id, 'textbook');
+  assert.ok(/前回 ng/.test(abNg[0].reason));
+  lgFile.content = keepLg; obs.content = keepObs; c.cacheDrop_(['ops_view']);
+});
+
 console.log('\n' + pass + ' 件 OK');

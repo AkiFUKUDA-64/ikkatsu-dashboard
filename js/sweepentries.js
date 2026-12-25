@@ -137,6 +137,8 @@
     var shown = c.cal.length + c.wait.length;
     cnt.textContent = shown + '件';
     cnt.classList.toggle('zero', shown === 0);
+    var sec = $('seSection');
+    if (sec && sec.tagName === 'DETAILS' && data.won && data.won.length) sec.open = true;
     var n = data.todayX, max = data.xGoalMax, min = data.xGoalMin;
     var pct = Math.min(100, Math.round(n / max * 100));
     var h = '<div class="se-x"><div class="se-xtop"><span>今日のX応募</span><b>' + e(n) + '件</b><span class="muted">/ 目標' + e(min) + '〜' + e(max) + '件</span></div>' +

@@ -21,7 +21,6 @@
   var chain = Promise.resolve();
   var tab = 'judge';
   var filt = { hold: { tag: '', q: '' }, adopt: { tag: '', q: '' }, reject: { tag: '', q: '' }, maybe: { tag: '', q: '' } };
-  var proposeId = null;      // 会議フォームに下書きを入れたカード
   var picked = {};           // 採用一覧で選んだカード（id → true）
   var bundle = null;         // 確認画面の中身 {ids, items, title, ask, left, recheck, out:{id:1}, busy, loading}
   var backfillTried = false; // テーマ・導入済み判定の後付けは画面を開いている間に1回だけ頼む
@@ -444,7 +443,6 @@
             '<div class="ait-memo"><b>実装メモ（Gemini の下書き）</b>' +
             (d.memo ? '<pre>' + e(d.memo) + '</pre>' : '<div class="muted">' + (d.memoErr ? '作れませんでした: ' + e(d.memoErr) : '作成中か、まだありません') + '</div>') +
             '<button type="button" class="btn secondary small" data-act="memo" data-id="' + e(c.id) + '">' + (d.memo ? '作り直す' : '作る') + '</button></div>' +
-            '<button type="button" class="btn secondary small" data-act="propose" data-id="' + e(c.id) + '"' + (left ? '' : ' disabled') + '>' + (left ? '1枚だけ下書きを開く（直してから発議）' : '今日はあと0件') + '</button>' +
             (d.maybe ? '' : '<button type="button" class="btn secondary small" data-act="used" data-id="' + e(c.id) + '">もう使ってる</button>');
           return '<div class="ait-pickrow"><label class="ait-pick" title="まとめて会議に出すカードに選ぶ"><input type="checkbox" data-pick="' + e(c.id) + '"' + (picked[c.id] ? ' checked' : '') + '></label>' +
             rowHtml(c, 'adopt', extra, badges) + '</div>';
@@ -636,48 +634,7 @@
         data.maybe = data.maybe.filter(function (x) { return x.id !== id; });
         msg('「' + c.title + '」をもう使っているものとして消しました（元リンクとタイトルだけ残します）', 'ok'); render();
       }).catch(function (err) { btn.disabled = false; msg('記録できませんでした: ' + err.message, 'error'); });
-    } else if (act === 'propose') {
-      api('ai_tips_propose_draft', { id: id }).then(function (r) {
-        if (!r.ok) throw new Error(r.error);
-        btn.disabled = false;
-        openProposeForm(c, r);
-      }).catch(function (err) { btn.disabled = false; msg(err.message, 'error'); });
     }
-  }
-
-  // 会議画面の発議フォームを下書き入りで開く（送信はしない）
-  function openProposeForm(c, r) {
-    var mb = document.querySelector('#menu button[data-page="会議"]');
-    if (mb) mb.click();
-    var set = function (id, v) { $(id).value = v || ''; };
-    set('mpTitle', r.draft.title); set('mpBackground', r.draft.background); set('mpAsk', r.draft.ask);
-    set('mpConstraints', r.draft.constraints); set('mpDeadline', '');
-    proposeId = c.id;
-    var b = $('mpFromAi');
-    b.innerHTML = 'AI活用カード #' + e(c.serial) + '「' + e(c.title) + '」の下書きです。直してから「発議する」で送ってください（今日はあと' + e(r.left) + '件）。 <button type="button" class="linkbtn" id="mpFromAiCancel">下書きをやめる</button>';
-    b.classList.remove('hidden');
-    $('mpFromAiCancel').onclick = clearPropose;
-    $('mpTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-  function clearPropose() {
-    proposeId = null;
-    $('mpFromAi').classList.add('hidden');
-    ['mpTitle', 'mpBackground', 'mpAsk', 'mpConstraints', 'mpDeadline'].forEach(function (id) { $(id).value = ''; });
-  }
-
-  /** dash.js の発議ボタンから呼ぶ：下書き元のカードがあれば ai_tips_propose（1日5件を確かめてから会議へ）で送る */
-  function proposeSend(req) {
-    var id = proposeId;
-    return api('ai_tips_propose', Object.assign({ id: id }, req)).then(function (r) {
-      if (r.ok) {
-        proposeId = null; $('mpFromAi').classList.add('hidden');
-        if (data) {
-          data.adopt = data.adopt.filter(function (x) { return x.id !== id; });
-          data.proposeLeft = r.left; data.proposedToday = data.proposeLimit - r.left;
-        }
-      }
-      return r;
-    });
   }
 
   // ---------- 手動追加（iPhone の共有 → ?aiadd=URL、または入力欄） ----------
@@ -742,5 +699,5 @@
     manualAdd(u);
   }
 
-  window.AiTips = { open: open, afterStart: afterStart, pendingId: function () { return proposeId; }, proposeSend: proposeSend, clearPropose: clearPropose };
+  window.AiTips = { open: open, afterStart: afterStart };
 })();

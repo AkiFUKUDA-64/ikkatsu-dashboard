@@ -18,9 +18,9 @@
   var pending = [];        // 10秒待ちの送信 {item, label, timer, until, run}
   var inflight = {};
   var UNDO_SEC = 10, SENT_KEY = 'ikkatsu_inbox_sent', SENT_DAYS = 1;
-  var TAGS = { sweep: '懸賞の応募候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定' };
-  var YES = { sweep: '応募を頼む', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認' };
-  var NO = { sweep: '見送り', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下' };
+  var TAGS = { sweep: '懸賞の応募候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定', tb: '教科書読み取り' };
+  var YES = { sweep: '応募を頼む', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認', tb: '見た' };
+  var NO = { sweep: '見送り', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下', tb: '教科書画面へ' };
   var POST_KIND = { normal: '通常投稿', campaign_quote: 'キャンペーン（引用）', campaign_reply: 'キャンペーン（返信）' };
 
   function e(s) { return esc(s == null ? '' : s); }
@@ -60,25 +60,89 @@
     return !!(inbox && inbox.hidden.some(function (h) { return h.kind === 'notice' && h.project === a.project && h.label === a.label; }));
   }
 
+  function updateLedgerMenuBadge(n) {
+    var b = $('menuLedgerBadge');
+    if (!b) return;
+    b.textContent = n > 0 ? String(n) : '';
+    b.classList.toggle('hidden', !(n > 0));
+  }
+
   // ---------- ホームの一覧 ----------
   function setActions(items) { actions = items || []; draw(); }
 
   function draw() {
     if (!actions) return;
     var body = $('waitBody'), cnt = $('waitCount');
-    var rows = [];
-    actions.forEach(function (a, i) { if (!hiddenNotice(a)) rows.push({ kind: 'action', a: a, i: i, label: a.label }); });
+    var rows = [], usedActions = {}, sent = sentAll();
+    var addActionIf = function (fn) {
+      actions.forEach(function (a, i) {
+        if (usedActions[i] || hiddenNotice(a)) return;
+        if (fn(a)) { usedActions[i] = true; rows.push({ kind: 'action', a: a, i: i, label: a.label }); }
+      });
+    };
+    var hasMeetingAction = function (num) {
+      return actions.some(function (a) {
+        return a.project === 'meeting' && (String(a.label).indexOf('#' + num) >= 0 || /会議の判断待ち/.test(a.label));
+      });
+    };
+    var hasReportAction = function (rpt) {
+      return actions.some(function (a) { return a.project === 'report' && String(a.label).indexOf(rpt) >= 0; });
+    };
+    var hasSweepAction = actions.some(function (a) { return a.project === 'sweep'; });
+
+    // 1. 承認・判断待ち（会議・レポート・ルール提案・懸賞）
+    addActionIf(function (a) { return a.project === 'meeting'; });
+    if (inbox) {
+      (inbox.meetings || []).forEach(function (m) {
+        if (!hasMeetingAction(m.num)) rows.push({ kind: 'meeting', num: m.num, label: '会議 #' + m.num + (m.title ? ' ' + m.title : '') + ' の判断' });
+      });
+    }
+    addActionIf(function (a) { return a.project === 'report'; });
+    if (inbox) {
+      (inbox.reportActions || []).forEach(function (ra) {
+        if (ra.kind === 'approve' && sent['report:' + ra.rpt]) return;
+        if (!hasReportAction(ra.rpt)) rows.push({ kind: 'report', rpt: ra.rpt, label: ra.label });
+      });
+      inbox.rules.forEach(function (r) {
+        if (sent[r.key]) return;
+        rows.push({ kind: 'rule', key: r.key, label: 'ルール変更の提案：' + r.tabName + (r.row ? ' ' + r.row + '行目' : ' に行を足す') + '（' + (r.source || '提案元不明') + '）' });
+      });
+      var posts = (inbox.swipe || []).filter(function (x) { return x.kind === 'post' && !sent[x.key]; }).length;
+      if (posts) rows.push({ kind: 'post', label: '投稿予定 ' + posts + '件' });
+    }
+    addActionIf(function (a) { return a.project === 'sweep'; });
+    if (inbox && !hasSweepAction) {
+      var sweeps = swipeItems().filter(function (x) { return x.kind === 'sweep'; }).length;
+      if (sweeps) rows.push({ kind: 'sweep', label: '懸賞の応募候補 ' + sweeps + '件' });
+    }
+    if (inbox) {
+      (inbox.sweepWon || []).forEach(function (w) { rows.push({ kind: 'won', label: '懸賞に当選：' + w.name + (w.prize ? '（' + w.prize + '）' : '') }); });
+    }
+
+    // 2. 失敗・異常・要対応（教科書差し込み/読み取り失敗・運用台帳異常［異常時のみ］・止まっている通知）
+    if (inbox) {
+      (inbox.tbIssues || []).forEach(function (tb) {
+        rows.push({ kind: 'tb', key: tb.key, jobId: tb.jobId, subject: tb.subject, label: tb.label, warn: true });
+      });
+      var opsAb = inbox.opsAnomalies || [];
+      updateLedgerMenuBadge(opsAb.length);
+      if (opsAb.length === 1) {
+        rows.push({ kind: 'ops', label: '運用台帳の異常：' + opsAb[0].name + (opsAb[0].reason ? '（' + opsAb[0].reason + '）' : ''), warn: true });
+      } else if (opsAb.length > 1) {
+        rows.push({ kind: 'ops', label: '運用台帳の異常 ' + opsAb.length + '件（' + opsAb.slice(0, 2).map(function (x) { return x.name; }).join('・') + (opsAb.length > 2 ? ' ほか' : '') + '）', warn: true });
+      }
+    }
+    addActionIf(function (a) { return ['focus', 'lms', 'infra', 'meal'].indexOf(a.project) >= 0; });
+
+    // 3. AI活用（判定待ち・導入済みかも）
     if (inbox) {
       if (inbox.aiJudge) rows.push({ kind: 'ai', tab: 'judge', label: 'AI活用 判定待ち ' + inbox.aiJudge + '件' });
       if (inbox.aiMaybe) rows.push({ kind: 'ai', tab: 'maybe', label: 'AI活用 導入済みかも ' + inbox.aiMaybe + '件' });
-      var posts = (inbox.swipe || []).filter(function (x) { return x.kind === 'post' && !sentAll()[x.key]; }).length;
-      if (posts) rows.push({ kind: 'post', label: '投稿予定 ' + posts + '件' });
-      (inbox.sweepWon || []).forEach(function (w) { rows.push({ kind: 'won', label: '懸賞に当選：' + w.name + (w.prize ? '（' + w.prize + '）' : '') }); });
-      inbox.rules.forEach(function (r) {
-        if (sentAll()[r.key]) return;
-        rows.push({ kind: 'rule', key: r.key, label: 'ルール変更の提案：' + r.tabName + (r.row ? ' ' + r.row + '行目' : ' に行を足す') + '（' + (r.source || '提案元不明') + '）' });
-      });
     }
+
+    // 4. その他の user_actions
+    addActionIf(function () { return true; });
+
     cnt.textContent = rows.length + '件';
     cnt.classList.toggle('zero', rows.length === 0);
     var sw = swipeItems().length;
@@ -86,7 +150,8 @@
     if (!rows.length) html += '<div class="muted">いまあなた待ちのものはありません</div>';
     else html += '<ul class="wait-list">' + rows.map(function (r, k) {
       var go = r.kind !== 'action' || (window.Jump && Jump.canGo(r.a));
-      return go ? '<li><button type="button" class="wait-go" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button></li>' : '<li>' + e(r.label) + '</li>';
+      var cls = 'wait-go' + (r.warn ? ' wait-warn' : '');
+      return go ? '<li><button type="button" class="' + cls + '" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button></li>' : '<li>' + e(r.label) + '</li>';
     }).join('') + '</ul>';
     var hid = inbox ? inbox.hidden : [];
     if (hid.length) {
@@ -102,10 +167,15 @@
       b.onclick = function () {
         var r = rows[+b.dataset.k];
         if (r.kind === 'action') Jump.go(r.a);
+        else if (r.kind === 'meeting' && window.Jump) Jump.go({ project: 'meeting', label: r.label });
+        else if (r.kind === 'report' && window.Jump) Jump.go({ project: 'report', rpt: r.rpt, label: r.label });
+        else if (r.kind === 'sweep' && window.Jump) Jump.go({ project: 'sweep', label: r.label });
         else if (r.kind === 'ai') openAi(r.tab);
         else if (r.kind === 'rule') openDeck(r.key);
         else if (r.kind === 'post' && window.Jump) Jump.go({ project: 'sweep_post', label: r.label });
         else if (r.kind === 'won' && window.Jump) Jump.go({ project: 'sweep_won', label: r.label });
+        else if (r.kind === 'tb' && window.Jump) Jump.go({ project: 'textbook', jobId: r.jobId, subject: r.subject, label: r.label });
+        else if (r.kind === 'ops' && window.Jump) Jump.go({ project: 'ops_ledger', label: r.label });
       };
     });
     body.querySelectorAll('[data-unmark]').forEach(function (b) {
@@ -160,6 +230,10 @@
         '<div class="muted ib-p">いまの状態：' + e(x.state) + '</div><div class="ait-links">' + link(x.url, 'レポートを開く') + '</div>';
     } else if (x.kind === 'notice') {
       h += '<h3>' + e(x.label) + '</h3><div class="muted ib-p">「見た」にすると、中身が変わるまで出ません（あとで戻せます）</div>';
+    } else if (x.kind === 'tb') {
+      h += '<h3>' + e(x.label) + '</h3>' +
+        (x.detail ? '<div class="ib-post">' + e(x.detail) + '</div>' : '') +
+        '<div class="muted ib-p">「見た」にすると、状態が変わるまで出ません（あとで戻せます）。直すときは「教科書画面へ」</div>';
     } else if (x.kind === 'post') {
       h += '<div class="muted ib-p">' + e(POST_KIND[x.postKind] || x.postKind) + (x.campaign ? '・' + e(x.campaign) : '') + (x.deadline ? '・締切 ' + e(x.deadline) : '') + '</div>' +
         '<div class="ib-post">' + e(x.text) + '</div><div class="muted ib-p">' + e(x.weight) + ' / 280　直してから承認するときは懸賞画面の「投稿予定」で</div>';
@@ -236,7 +310,7 @@
     if (d === 'later') { if (deck.length > 1) deck.push(deck.shift()); renderDeck(); return; }
     if (d === 'yes') {
       deck.shift();
-      if (x.kind === 'notice') record(x, 'seen');
+      if (x.kind === 'notice' || x.kind === 'tb') record(x, 'seen');
       else if (x.kind === 'sweep') later(x, '「' + x.title + '」の代理応募を頼みます', function () { return api('sweep_approve', { ids: [x.id] }); }, '代理応募を頼みました');
       else if (x.kind === 'report') later(x, x.rpt + ' を承認します', function () { return api('report_approve', { rpt: x.rpt, comment: '' }); }, '承認しました');
       else if (x.kind === 'rule') later(x, x.tabName + ' に提案を書きます', function () { return api('rule_proposal_decide', { id: x.id, yes: true }); }, 'ルールのシートに書きました');
@@ -248,9 +322,10 @@
     if (x.kind === 'sweep') { deck.shift(); record(x, 'skip'); renderDeck(); return; }
     if (x.kind === 'post') { deck.shift(); later(x, '投稿予定を却下します', function () { return api('sp_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
     if (x.kind === 'rule') { deck.shift(); later(x, x.tabName + ' の提案を却下します', function () { return api('rule_proposal_decide', { id: x.id, yes: false }); }, '却下しました（同じ提案は30日出ません）'); renderDeck(); return; }
-    // レポート・通知のいいえ：その画面へ（記録しない）
+    // レポート・通知・教科書のいいえ：その画面へ（記録しない）
     closeDeck();
-    if (x.kind === 'report') Jump.go({ project: 'report', label: x.title });
+    if (x.kind === 'report') Jump.go({ project: 'report', rpt: x.rpt, label: x.title });
+    else if (x.kind === 'tb') Jump.go({ project: 'textbook', jobId: x.jobId, subject: x.subject, label: x.label });
     else Jump.go({ project: x.project, label: x.label });
   }
 
@@ -262,6 +337,7 @@
       if (!r.ok) throw new Error(r.error);
       if (inbox) {
         inbox.swipe = inbox.swipe.filter(function (y) { return y.key !== x.key; });
+        if (x.kind === 'tb' && inbox.tbIssues) inbox.tbIssues = inbox.tbIssues.filter(function (y) { return y.key !== x.key; });
         inbox.hidden.push({ key: x.key, kind: x.kind, label: x.title || x.label, mark: mark, at: '', project: x.project || '' });
       }
       note((mark === 'seen' ? '見たにしました' : '見送りにしました') + '：' + (x.title || x.label) + '（一覧の下から戻せます）', 'ok');
