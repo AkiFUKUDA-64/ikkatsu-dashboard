@@ -55,10 +55,21 @@ function makeEnv(opt) {
       } };
   }
   function elem(id) {
-    var el = { id: id, classList: classList(), style: {}, textContent: '', value: '', innerHTML: '', disabled: false, dataset: {}, open: false, files: [],
+    var _val = '', _files = [];
+    var el = { id: id, classList: classList(), style: {}, textContent: '', innerHTML: '', disabled: false, dataset: {}, open: false,
       width: 0, height: 0, clientWidth: 340, clientHeight: 180,
+      click: function () { el._clicked = (el._clicked || 0) + 1; },
       addEventListener: function () {}, removeEventListener: function () {}, focus: function () {}, select: function () {},
       querySelectorAll: function () { return []; } };
+    // 実ブラウザの <input type="file"> と同じく、files は live で value='' 代入時に中身が破壊的に空になる
+    Object.defineProperty(el, 'files', {
+      get: function () { return _files; },
+      set: function (arr) { _files = Array.isArray(arr) ? arr : Array.prototype.slice.call(arr || []); }
+    });
+    Object.defineProperty(el, 'value', {
+      get: function () { return _val; },
+      set: function (v) { _val = v; if (v === '') _files.length = 0; }
+    });
     el.getContext = function () { return el._ctx || (el._ctx = ctx2d(el)); };
     el.toDataURL = function () { return 'data:image/jpeg;base64,' + (opt.padData ? 'A'.repeat(opt.padData) : 'AAAA') + el._t; };
     return el;
@@ -610,7 +621,45 @@ ok('tb_patch_pages：複数写真を一括追加すると未キュー欠け番�
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(calls[0][1].totalFrames, 3);
     assert.strictEqual(calls[0][1].pages.map(function (p) { return p.pageNumber; }).join(','), '4,5,6');
+    assert.strictEqual(env.$('tbPatchMultiIn').files.length, 0, '選択後に input.value="" で live FileList は空になる');
     assert.ok(/差し込みを受け付けました/.test(env.$('tbPatchMsg').textContent), env.$('tbPatchMsg').textContent);
+  });
+});
+ok('tb_patch_pages：この番号で1枚追加（tbPatchOneIn）でも live FileList が消える前に追加・送信できる', function () {
+  var st = { ok: true, subject: '電磁気学Ⅰ', exists: true, totalEntries: 10, numberedCount: 10, unnumberedCount: 0, unreadableCount: 0,
+             pageRange: '1-12', missing: ['4', '9'], updatedAt: '' };
+  env = makeEnv({ api: function (n, p) {
+    if (n === 'tb_subject_status') return st;
+    if (n === 'tb_list') return { jobs: [], checkedAt: '10:00' };
+    if (n === 'tb_patch_pages') {
+      return { ok: true, jobId: 'JPATCH1', stage: '書き起こし中', received: p.pages.length, expected: p.totalFrames, source: 'photo_patch' };
+    }
+  } });
+  return loadList(env).then(function () {
+    env.$('tbSubject').value = '電磁気学Ⅰ';
+    env.$('tbSubject').onchange();
+    return tick(50);
+  }).then(function () {
+    env.$('tbPatchPageNo').value = '9';
+    env.$('tbPatchAddOne').onclick();
+    var inp = env.$('tbPatchOneIn');
+    inp.files = [{ size: 100, type: 'image/jpeg' }];
+    inp.onchange.call(inp);
+    return tick(80);
+  }).then(function () {
+    var qh = env.$('tbPatchQueue').innerHTML;
+    assert.ok(/value="9"/.test(qh), qh);
+    assert.strictEqual(env.$('tbPatchSend').textContent, '1ページを差し込む');
+    assert.strictEqual(env.$('tbPatchOneIn').files.length, 0);
+    return env.$('tbPatchSend').onclick();
+  }).then(function () {
+    return tick(80);
+  }).then(function () {
+    var calls = env.apiLog.filter(function (x) { return x[0] === 'tb_patch_pages'; });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0][1].totalFrames, 1);
+    assert.strictEqual(calls[0][1].pages[0].pageNumber, '9');
+    assert.ok(/1ページ分の差し込みを受け付けました/.test(env.$('tbPatchMsg').textContent), env.$('tbPatchMsg').textContent);
   });
 });
 ok('jobsHtml：写真差し込みラベル・番号推定件数・突き合わせ不一致警告を表示する', function () {

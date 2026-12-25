@@ -9,6 +9,7 @@
 'use strict';
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { spawn } = require('child_process');
@@ -49,6 +50,7 @@ const MIME = {
 };
 
 const apiCalls = [];
+const apiLog = [];
 function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -59,10 +61,23 @@ function startServer() {
         req.on('end', () => {
           try {
             const parsed = JSON.parse(body);
+            const prm = parsed.params || {};
             apiCalls.push(parsed.action);
+            apiLog.push({
+              action: parsed.action,
+              subject: prm.subject,
+              jobId: prm.jobId,
+              totalFrames: prm.totalFrames,
+              final: prm.final,
+              pageNumbers: Array.isArray(prm.pages) ? prm.pages.map((p) => p.pageNumber) : undefined
+            });
             if (parsed.action === 'exam_subjects') {
               res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, data: [{ name: '偽科目', folderUrl: '', deliverable: null }] }));
+              res.end(JSON.stringify({ ok: true, data: [
+                { name: '偽科目', folderUrl: '', deliverable: null },
+                { name: '偽科目C', folderUrl: '', deliverable: null },
+                { name: '偽電磁気学', folderUrl: '', deliverable: null }
+              ] }));
               return;
             }
             const out = M.post(parsed);
@@ -173,7 +188,15 @@ async function createPageCdp(browserWsUrl) {
   const pCdp = new CDP(target.webSocketDebuggerUrl);
   await pCdp.send('Page.enable');
   await pCdp.send('Runtime.enable');
+  await pCdp.send('DOM.enable');
   return { bCdp, pCdp };
+}
+
+async function setInputFiles(pCdp, selector, files) {
+  const { root } = await pCdp.send('DOM.getDocument', { depth: -1 });
+  const { nodeId } = await pCdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  if (!nodeId) throw new Error('Selector not found: ' + selector);
+  await pCdp.send('DOM.setFileInputFiles', { nodeId, files });
 }
 
 async function waitFor(cdp, expr, timeoutMs, label) {
@@ -499,6 +522,157 @@ async function decodeJobPages(pCdp, jobId) {
     const mergedC = JSON.parse(subjC.getFilesByName('教科書読み取り_偽科目C.json').next().getBlob().getDataAsString());
     assert.deepStrictEqual(mergedC.pages.map((p) => p.page_number), ['20', '21', '22', '23', '24', '25']);
     console.log('[Sample C] OK: head/interp inferred [20,21,22,23,25], missing=[24] patched via tb_patch_pages (user_override), final missing=[]');
+
+    // ---------- サンプルD: 実ブラウザでの欠け19ページ一括差し込み（#tbPatchMultiIn）＆ 1枚追加（#tbPatchAddOne / #tbPatchOneIn）----------
+    const subjD = M.root.createFolder('偽電磁気学');
+    const rD = M.call('tb_video_ingest', {
+      subject: '偽電磁気学',
+      totalFrames: 2,
+      pageRange: { start: 1, end: 21 },
+      frames: [
+        { seq: 1, image: 'data:image/jpeg;base64,' + jpgC('1') },
+        { seq: 2, image: 'data:image/jpeg;base64,' + jpgC('21') }
+      ]
+    });
+    assert.ok(rD.ok);
+    M.vm.runInContext('textbookRun()', M.ctx);
+    const stD0 = M.call('tb_subject_status', { subject: '偽電磁気学' });
+    assert.strictEqual(stD0.missing.length, 19, 'p.2〜p.20 の19ページ欠けを準備');
+
+    // 実ブラウザの canvas で本物の JPEG ファイルを20枚（欠け19枚＋追加1枚）書き出す
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-patch-e2e-'));
+    const patchFiles19 = [];
+    let patchFileOne = '';
+    try {
+      const b64List = await pCdp.eval(`(() => {
+        const out = [];
+        for (let i = 0; i < 20; i++) {
+          const cv = document.createElement('canvas');
+          cv.width = 240; cv.height = 320;
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#fff'; cx.fillRect(0, 0, 240, 320);
+          cx.fillStyle = '#111'; cx.font = 'bold 36px sans-serif';
+          cx.fillText('p.' + (i + 2), 60, 160);
+          out.push(cv.toDataURL('image/jpeg', 0.85).split(',')[1]);
+        }
+        return out;
+      })()`);
+      for (let i = 0; i < 19; i++) {
+        const fp = path.join(tmpDir, 'miss_' + String(i + 2).padStart(2, '0') + '.jpg');
+        fs.writeFileSync(fp, Buffer.from(b64List[i], 'base64'));
+        patchFiles19.push(fp);
+      }
+      patchFileOne = path.join(tmpDir, 'one_22.jpg');
+      fs.writeFileSync(patchFileOne, Buffer.from(b64List[19], 'base64'));
+
+      // 画面を「選ぶ」ステップへ戻して「偽電磁気学」を選択 → 欠け19ページカード表示を確認
+      await pCdp.eval(`(() => {
+        document.getElementById('tbNew').click();
+        const sel = document.getElementById('tbSubject');
+        sel.value = '偽電磁気学';
+        sel.onchange();
+        return true;
+      })()`);
+      await waitFor(pCdp, '/欠け 19ページ/.test(document.getElementById("tbPatchSummary").textContent) && document.querySelectorAll("#tbPatchMissing .tb-miss-chip").length === 19', 10000, 'patch card 19 missing');
+
+      // 1) 「欠けページの写真をまとめて選ぶ」（#tbPatchMultiIn）に実ブラウザ経由で19枚を同時投入
+      apiLog.length = 0;
+      await setInputFiles(pCdp, '#tbPatchMultiIn', patchFiles19);
+      await waitFor(pCdp, 'document.querySelectorAll("#tbPatchQueue .tb-patch-item").length === 19 && !document.getElementById("tbPatchActions").classList.contains("hidden")', 20000, 'patch queue 19 items');
+
+      const multiState = await pCdp.eval(`(() => {
+        const items = Array.from(document.querySelectorAll('#tbPatchQueue .tb-patch-item'));
+        return {
+          inputValue: document.getElementById('tbPatchMultiIn').value,
+          inputFilesLen: document.getElementById('tbPatchMultiIn').files.length,
+          count: items.length,
+          imgsOk: items.every((el) => { const im = el.querySelector('img'); return !!(im && im.src.startsWith('data:image/jpeg;base64,')); }),
+          pnos: items.map((el) => el.querySelector('.tb-patch-pno').value),
+          queuedChips: document.querySelectorAll('#tbPatchMissing .tb-miss-chip.queued').length,
+          sendText: document.getElementById('tbPatchSend').textContent,
+          sendDisabled: document.getElementById('tbPatchSend').disabled
+        };
+      })()`);
+      console.log('[Sample D multi] UI:', { count: multiState.count, imgsOk: multiState.imgsOk, queuedChips: multiState.queuedChips, sendText: multiState.sendText, inputFilesLen: multiState.inputFilesLen });
+      assert.strictEqual(multiState.inputValue, '', '選択後に input.value は空にリセットされる');
+      assert.strictEqual(multiState.inputFilesLen, 0, '選択後に input.files は空にリセットされる');
+      assert.strictEqual(multiState.count, 19);
+      assert.strictEqual(multiState.imgsOk, true);
+      assert.deepStrictEqual(multiState.pnos, Array.from({ length: 19 }, (_, i) => String(i + 2)));
+      assert.strictEqual(multiState.queuedChips, 19);
+      assert.strictEqual(multiState.sendText, '19ページを差し込む');
+      assert.strictEqual(multiState.sendDisabled, false);
+
+      // 1b) 1件外して欠けチップ（p.20）クリック → #tbPatchOneIn で再追加できることも確認
+      await pCdp.eval(`(() => {
+        const rmBtns = document.querySelectorAll('#tbPatchQueue button[data-rm]');
+        rmBtns[rmBtns.length - 1].click();
+        return true;
+      })()`);
+      await waitFor(pCdp, 'document.querySelectorAll("#tbPatchQueue .tb-patch-item").length === 18 && !document.querySelector("#tbPatchMissing .tb-miss-chip[data-pn=\\"20\\"]").classList.contains("queued")', 5000, 'removed 19th item');
+      await pCdp.eval('document.querySelector("#tbPatchMissing .tb-miss-chip[data-pn=\\"20\\"]").click(); true');
+      await setInputFiles(pCdp, '#tbPatchOneIn', [patchFiles19[18]]);
+      await waitFor(pCdp, 'document.querySelectorAll("#tbPatchQueue .tb-patch-item").length === 19 && document.querySelector("#tbPatchMissing .tb-miss-chip[data-pn=\\"20\\"]").classList.contains("queued")', 10000, 'chip re-add p.20');
+
+      // 送信ボタン押下 → 2チャンク（10枚＋9枚）で tb_patch_pages 送信
+      await pCdp.eval('document.getElementById("tbPatchSend").click(); true');
+      await waitFor(pCdp, '/19ページ分の差し込みを受け付けました/.test(document.getElementById("tbPatchMsg").textContent)', 20000, 'patch 19 sent');
+      const patchReqs19 = apiLog.filter((x) => x.action === 'tb_patch_pages');
+      assert.strictEqual(patchReqs19.length, 2, '19ページは2チャンク（10+9）で送信される: ' + JSON.stringify(patchReqs19));
+      assert.strictEqual(patchReqs19[0].totalFrames, 19);
+      assert.strictEqual(patchReqs19[0].final, false);
+      assert.strictEqual(patchReqs19[0].pageNumbers.length, 10);
+      assert.strictEqual(patchReqs19[1].final, true);
+      assert.strictEqual(patchReqs19[1].pageNumbers.length, 9);
+
+      // 書き起こし実行 → 欠け 0 ＆ 21ページ揃う
+      geminiPageResolver = () => '0'; // explicit_page 優先で差し込み番号が使われる
+      M.vm.runInContext('textbookRun()', M.ctx);
+      const stD1 = M.call('tb_subject_status', { subject: '偽電磁気学' });
+      assert.deepStrictEqual(stD1.missing, [], '19ページ差し込み後に欠け 0');
+      assert.strictEqual(stD1.totalEntries, 21);
+
+      // 2) 「この番号で1枚追加」（#tbPatchAddOne → #tbPatchOneIn）でも実ブラウザ経由で割当表示→送信できる
+      apiLog.length = 0;
+      await pCdp.eval(`(() => {
+        document.getElementById('tbPatchPageNo').value = '22';
+        document.getElementById('tbPatchAddOne').click();
+        return true;
+      })()`);
+      await setInputFiles(pCdp, '#tbPatchOneIn', [patchFileOne]);
+      await waitFor(pCdp, 'document.querySelectorAll("#tbPatchQueue .tb-patch-item").length === 1 && !document.getElementById("tbPatchActions").classList.contains("hidden")', 10000, 'patch queue 1 item');
+
+      const oneState = await pCdp.eval(`(() => {
+        const item = document.querySelector('#tbPatchQueue .tb-patch-item');
+        const im = item && item.querySelector('img');
+        return {
+          inputValue: document.getElementById('tbPatchOneIn').value,
+          inputFilesLen: document.getElementById('tbPatchOneIn').files.length,
+          imgOk: !!(im && im.src.startsWith('data:image/jpeg;base64,')),
+          pno: item && item.querySelector('.tb-patch-pno').value,
+          sendText: document.getElementById('tbPatchSend').textContent
+        };
+      })()`);
+      console.log('[Sample D one] UI:', oneState);
+      assert.strictEqual(oneState.inputValue, '');
+      assert.strictEqual(oneState.inputFilesLen, 0);
+      assert.strictEqual(oneState.imgOk, true);
+      assert.strictEqual(oneState.pno, '22');
+      assert.strictEqual(oneState.sendText, '1ページを差し込む');
+
+      await pCdp.eval('document.getElementById("tbPatchSend").click(); true');
+      await waitFor(pCdp, '/1ページ分の差し込みを受け付けました/.test(document.getElementById("tbPatchMsg").textContent)', 10000, 'patch 1 sent');
+      const patchReqs1 = apiLog.filter((x) => x.action === 'tb_patch_pages');
+      assert.strictEqual(patchReqs1.length, 1);
+      assert.deepStrictEqual(patchReqs1[0].pageNumbers, ['22']);
+
+      M.vm.runInContext('textbookRun()', M.ctx);
+      const mergedD = JSON.parse(subjD.getFilesByName('教科書読み取り_偽電磁気学.json').next().getBlob().getDataAsString());
+      assert.deepStrictEqual(mergedD.pages.map((p) => p.page_number), Array.from({ length: 22 }, (_, i) => String(i + 1)));
+      console.log('[Sample D] OK: real Chrome #tbPatchMultiIn (19 files -> 2 chunks) and #tbPatchOneIn (1 file) UI -> tb_patch_pages -> merged p.1..p.22');
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) {}
+    }
 
     console.log('E2E 検証 完了（全件 OK）');
   } finally {

@@ -834,7 +834,7 @@
       var file = arr[idx++];
       var pn = fixedPn || nextUnqueuedMissing();
       return photoToJpeg(file).then(function (dataUrl) {
-        if (patchQueue.length >= F.MAX_PAGES) { patchMsg('一度に差し込めるのは' + F.MAX_PAGES + '枚までです', 'error'); return; }
+        if (patchQueue.length >= F.MAX_PAGES) { renderPatchCard(); patchMsg('一度に差し込めるのは' + F.MAX_PAGES + '枚までです', 'error'); return; }
         patchQueue.push({ pageNumber: normalizePn(pn), dataUrl: dataUrl });
         return stepOne();
       }, function (err) {
@@ -1696,9 +1696,9 @@
     document.addEventListener('click', onFailClick);
     $('tbRetakeIn').onchange = function () { var f = this.files[0]; this.value = ''; onRetakeFile(f); };
     var pMulti = $('tbPatchMultiIn');
-    if (pMulti) pMulti.onchange = function () { var fs = this.files; this.value = ''; addPatchFiles(fs, ''); };
+    if (pMulti) pMulti.onchange = function () { var fs = Array.prototype.slice.call(this.files || []); this.value = ''; addPatchFiles(fs, ''); };
     var pOne = $('tbPatchOneIn');
-    if (pOne) pOne.onchange = function () { var fs = this.files, pn = patchOneFor; patchOneFor = ''; this.value = ''; addPatchFiles(fs, pn); };
+    if (pOne) pOne.onchange = function () { var fs = Array.prototype.slice.call(this.files || []), pn = patchOneFor; patchOneFor = ''; this.value = ''; addPatchFiles(fs, pn); };
     var pAddOne = $('tbPatchAddOne');
     if (pAddOne) pAddOne.onclick = function () {
       var pn = normalizePn(($('tbPatchPageNo') || {}).value);
