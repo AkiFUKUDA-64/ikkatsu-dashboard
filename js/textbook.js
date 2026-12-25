@@ -557,7 +557,11 @@
   function e(s) { return esc(s == null ? '' : s); }
   function hm(iso) { var m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/); return m ? (+m[1]) + '/' + (+m[2]) + ' ' + m[3] : ''; }
   function msg(text, cls) { var el = $('tbMsg'); el.className = cls || 'muted'; el.textContent = text || ''; }
-  function step(name) { ['tbPick', 'tbWork', 'tbReview', 'tbDone'].forEach(function (id) { $(id).classList.toggle('hidden', id !== name); }); }
+  function step(name) {
+    ['tbPick', 'tbWork', 'tbReview', 'tbDone'].forEach(function (id) { $(id).classList.toggle('hidden', id !== name); });
+    var pc = $('tbPatchCard');
+    if (pc) pc.classList.toggle('hidden', name !== 'tbPick' || !($('tbSubject') && $('tbSubject').value));
+  }
 
   // ---- 送った写真の小さい控え（この端末の IndexedDB。無ければ開いている間だけメモリ）
   // 「最近の読み取り」で書き起こせなかった写真を目で見分けるため。Drive からは取らない。30日で消す
@@ -717,9 +721,180 @@
     }, function (err) { if (!err.auth) msg('教科の一覧を読めませんでした: ' + err.message, 'error'); });
   }
   function syncPick() {
-    var ok = !!$('tbSubject').value;
+    var sub = $('tbSubject').value, ok = !!sub;
     ['tbShootIn', 'tbChooseIn'].forEach(function (id) { $(id).disabled = !ok; });
     $('tbPickHint').classList.toggle('hidden', ok);
+    if (ok) loadSubjectStatus(sub);
+    else { patchStatus = null; patchQueue = []; var pc = $('tbPatchCard'); if (pc) pc.classList.add('hidden'); }
+  }
+
+  // ---- 科目まとめの状況・欠けページ一括差し込み（v68〜）
+  var patchStatus = null, patchQueue = [], patchOneFor = '', patchBusy = false;
+  function patchMsg(text, cls) { var el = $('tbPatchMsg'); if (el) { el.className = cls || 'muted'; el.textContent = text || ''; } }
+  function normalizePn(v) {
+    var s = String(v == null ? '' : v).replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    return s.replace(/[‐－―—–~〜～]/g, '-').replace(/^\s*(p\.?|ｐ|ページ|page)\s*/i, '').replace(/\s*-\s*/g, '-').trim().slice(0, 20);
+  }
+  function loadSubjectStatus(subject) {
+    var pc = $('tbPatchCard');
+    if (!pc || !subject) return;
+    if (!$('tbPick').classList.contains('hidden')) pc.classList.remove('hidden');
+    var sum = $('tbPatchSummary');
+    if (sum) sum.textContent = 'まとめの状況を確認しています…';
+    api('tb_subject_status', { subject: subject }).then(function (r) {
+      if ($('tbSubject').value !== subject) return;
+      if (!r || !r.ok) { patchStatus = null; if (sum) sum.textContent = 'まとめの状況を取得できませんでした'; renderPatchCard(); return; }
+      patchStatus = r;
+      renderPatchCard();
+    }, function (err) {
+      if (err && err.auth) return;
+      if ($('tbSubject').value !== subject) return;
+      patchStatus = null;
+      if (sum) sum.textContent = 'まとめの状況を確認できませんでした';
+      renderPatchCard();
+    });
+  }
+  function renderPatchCard() {
+    var pc = $('tbPatchCard');
+    if (!pc) return;
+    var sub = $('tbSubject').value;
+    pc.classList.toggle('hidden', !sub || $('tbPick').classList.contains('hidden'));
+    var sum = $('tbPatchSummary'), chips = $('tbPatchMissing'), qbox = $('tbPatchQueue'), acts = $('tbPatchActions'), sbtn = $('tbPatchSend');
+    if (sum && patchStatus) {
+      if (!patchStatus.exists) {
+        sum.textContent = 'まだまとめがありません（下の動画読み取りから始められます）';
+      } else {
+        var miss = patchStatus.missing || [];
+        var parts = ['まとめ ' + patchStatus.totalEntries + '件'];
+        if (patchStatus.pageRange) parts.push('p.' + String(patchStatus.pageRange).replace('-', '〜p.'));
+        parts.push(miss.length ? '欠け ' + miss.length + 'ページ' : '欠け 0ページ');
+        if (patchStatus.unnumberedCount) parts.push('番号なし ' + patchStatus.unnumberedCount + '件');
+        if (patchStatus.unreadableCount) parts.push('[読めない] ' + patchStatus.unreadableCount + '箇所');
+        sum.textContent = parts.join('・');
+      }
+    }
+    var queuedMap = {};
+    patchQueue.forEach(function (it) { var pn = normalizePn(it.pageNumber); if (pn) queuedMap[pn] = true; });
+    if (chips) {
+      var missList = (patchStatus && patchStatus.missing) || [];
+      chips.innerHTML = missList.length
+        ? missList.map(function (pn) {
+            return '<button type="button" class="tb-miss-chip' + (queuedMap[pn] ? ' queued' : '') + '" data-pn="' + e(pn) + '">p.' + e(pn) + '</button>';
+          }).join('')
+        : (patchStatus && patchStatus.exists ? '<div class="muted" style="font-size:13px">欠けページはありません</div>' : '');
+      if (chips.querySelectorAll) chips.querySelectorAll('button').forEach(function (b) {
+        b.onclick = function () {
+          patchOneFor = b.dataset.pn;
+          var inp = $('tbPatchOneIn'); if (inp) { inp.value = ''; inp.click(); }
+        };
+      });
+    }
+    if (qbox) {
+      qbox.innerHTML = patchQueue.map(function (it, i) {
+        return '<div class="tb-patch-item" data-i="' + i + '"><img src="' + it.dataUrl + '" alt="差し込み ' + (i + 1) + '">' +
+          '<span>p.</span><input type="text" class="tb-patch-pno" value="' + e(it.pageNumber) + '" data-i="' + i + '" inputmode="numeric" placeholder="番号">' +
+          '<button type="button" class="btn secondary small" data-rm="' + i + '">外す</button></div>';
+      }).join('');
+      if (qbox.querySelectorAll) {
+        qbox.querySelectorAll('input').forEach(function (inp) {
+          inp.oninput = function () { var idx = +inp.dataset.i; if (patchQueue[idx]) patchQueue[idx].pageNumber = normalizePn(inp.value); renderPatchChipsOnly(); };
+        });
+        qbox.querySelectorAll('button').forEach(function (btn) {
+          btn.onclick = function () { patchQueue.splice(+btn.dataset.rm, 1); renderPatchCard(); };
+        });
+      }
+    }
+    if (acts && sbtn) {
+      acts.classList.toggle('hidden', patchQueue.length === 0);
+      sbtn.disabled = patchBusy || patchQueue.length === 0;
+      sbtn.textContent = patchQueue.length + 'ページを差し込む';
+    }
+  }
+  function renderPatchChipsOnly() {
+    var chips = $('tbPatchMissing');
+    if (!chips || !chips.querySelectorAll) return;
+    var queuedMap = {};
+    patchQueue.forEach(function (it) { var pn = normalizePn(it.pageNumber); if (pn) queuedMap[pn] = true; });
+    chips.querySelectorAll('button').forEach(function (b) { b.classList.toggle('queued', !!queuedMap[b.dataset.pn]); });
+  }
+  function nextUnqueuedMissing() {
+    var miss = (patchStatus && patchStatus.missing) || [];
+    var used = {};
+    patchQueue.forEach(function (it) { var pn = normalizePn(it.pageNumber); if (pn) used[pn] = true; });
+    for (var i = 0; i < miss.length; i++) if (!used[miss[i]]) return miss[i];
+    return '';
+  }
+  function addPatchFiles(files, fixedPn) {
+    var arr = Array.prototype.slice.call(files || []);
+    if (!arr.length) return;
+    patchMsg('写真を縮めています…');
+    var idx = 0;
+    function stepOne() {
+      if (idx >= arr.length) { patchMsg(''); renderPatchCard(); return; }
+      var file = arr[idx++];
+      var pn = fixedPn || nextUnqueuedMissing();
+      return photoToJpeg(file).then(function (dataUrl) {
+        if (patchQueue.length >= F.MAX_PAGES) { patchMsg('一度に差し込めるのは' + F.MAX_PAGES + '枚までです', 'error'); return; }
+        patchQueue.push({ pageNumber: normalizePn(pn), dataUrl: dataUrl });
+        return stepOne();
+      }, function (err) {
+        patchMsg('写真を読めませんでした: ' + err.message, 'error');
+        return stepOne();
+      });
+    }
+    return stepOne();
+  }
+  function makePatchChunks(list) {
+    var chunks = [], cur = [], bytes = 0;
+    list.forEach(function (p, i) {
+      var b64Len = Math.ceil(String(p.dataUrl || '').length * 0.75);
+      if (cur.length && (cur.length >= CHUNK_MAX_FRAMES || bytes + b64Len > CHUNK_MAX_BYTES)) {
+        chunks.push(cur); cur = []; bytes = 0;
+      }
+      cur.push({ seq: i + 1, pageNumber: normalizePn(p.pageNumber), image: p.dataUrl });
+      bytes += b64Len;
+    });
+    if (cur.length) chunks.push(cur);
+    return chunks;
+  }
+  function sendPatch() {
+    var sub = $('tbSubject').value;
+    if (!sub || !patchQueue.length || patchBusy) return;
+    for (var i = 0; i < patchQueue.length; i++) {
+      if (!normalizePn(patchQueue[i].pageNumber)) {
+        patchMsg((i + 1) + '枚目のページ番号を入力してください', 'error');
+        return;
+      }
+    }
+    patchBusy = true; renderPatchCard();
+    var list = patchQueue.slice(), chunks = makePatchChunks(list), cidx = 0, jobId = '';
+    function sendChunk(tries) {
+      if (cidx >= chunks.length) return Promise.resolve();
+      var frs = chunks[cidx], lastSeq = frs[frs.length - 1].seq;
+      patchMsg('欠けページの写真を送っています… ' + frs[0].seq + '〜' + lastSeq + ' / ' + list.length + '枚');
+      var payload = { totalFrames: list.length, pages: frs, final: cidx === chunks.length - 1 };
+      if (!jobId) payload.subject = sub; else payload.jobId = jobId;
+      return api('tb_patch_pages', payload).then(function (r) {
+        if (!r || !r.ok) throw canceledErr(r || {});
+        jobId = r.jobId || jobId;
+        frs.forEach(function (fr) { keepThumb(jobId, fr.seq, fr.image); });
+        cidx++;
+        return sendChunk(0);
+      }, function (err) {
+        if (tries < 1 && !err.auth && !err.canceled) return sendChunk(tries + 1);
+        throw err;
+      });
+    }
+    return sendChunk(0).then(function () {
+      patchBusy = false; patchQueue = [];
+      renderPatchCard();
+      patchMsg(list.length + 'ページ分の差し込みを受け付けました。数分のうちに書き起こして欠けを埋めます', 'ok');
+      reloadAllJobs();
+      loadSubjectStatus(sub);
+    }).catch(function (err) {
+      patchBusy = false; renderPatchCard();
+      if (!err.auth) patchMsg('差し込みを送れませんでした: ' + err.message, 'error');
+    });
   }
 
   // ---- 動画を読む
@@ -1309,9 +1484,23 @@
       }).join('') + (miss.length > 10 ? '<div class="muted">ほかにも ' + (miss.length - 10) + 'ページ欠けています（' + miss.slice(10).map(function (x) { return 'p.' + e(x); }).join('・') + '）</div>' : '');
       var dups = (j.dups || []).length ? '<div class="muted">同じページ番号が2枚以上：' + j.dups.map(function (x) { return 'p.' + e(x); }).join('・') + '（よく読めている方を使いました）</div>' : '';
       var unnum = (j.unnumbered || []).length ? '<div class="muted">ページ番号が読めなかったコマ：' + j.unnumbered.map(function (x) { return e(x) + '枚目'; }).join('・') + '</div>' : '';
-      fails += missHtml + dups + unnum;
+      var recHtml = '';
+      if (j.reconcile && !closed && j.stage !== '送信中') {
+        var rc = j.reconcile;
+        if (rc.inferred && rc.inferred.length) {
+          var infShow = rc.inferred.slice(0, 6).map(function (x) { return e(x.n) + '枚目→p.' + e(x.pageNumber); }).join('・');
+          recHtml += '<div class="muted">番号を推定：' + rc.inferred.length + '件（' + infShow + (rc.inferred.length > 6 ? ' ほか' : '') + '）</div>';
+        }
+        if (!rc.okMatch && (rc.shortfall > 0 || (rc.dropped && rc.dropped.length))) {
+          recHtml += '<div class="tb-reconcile-warn">突き合わせ不一致：投入 ' + e(rc.received) + '枚に対し反映 ' + e(rc.entries) + '件' +
+            (rc.shortfall > 0 ? '（不足 ' + e(rc.shortfall) + '件）' : '') +
+            ((rc.dropped && rc.dropped.length) ? '・重複除外 ' + rc.dropped.map(function (d) { return (d.n ? e(d.n) + '枚目' : 'コマ') + (d.pageNumber ? '（p.' + e(d.pageNumber) + '）' : ''); }).join('・') : '') + '</div>';
+        }
+      }
+      fails += missHtml + dups + unnum + recHtml;
       var meta = [];
       if (j.source === 'video') meta.push('動画');
+      if (j.source === 'photo_patch') meta.push('写真差し込み');
       if (j.pageRange) meta.push('p.' + e(String(j.pageRange).replace('-', '〜p.')));
       if (j.video && j.video.rejected) {
         var rj = j.video.rejected, rp = [];
@@ -1506,6 +1695,19 @@
     $('tbViewJobsReload').onclick = function () { loadJobs('tbViewJobs'); };
     document.addEventListener('click', onFailClick);
     $('tbRetakeIn').onchange = function () { var f = this.files[0]; this.value = ''; onRetakeFile(f); };
+    var pMulti = $('tbPatchMultiIn');
+    if (pMulti) pMulti.onchange = function () { var fs = this.files; this.value = ''; addPatchFiles(fs, ''); };
+    var pOne = $('tbPatchOneIn');
+    if (pOne) pOne.onchange = function () { var fs = this.files, pn = patchOneFor; patchOneFor = ''; this.value = ''; addPatchFiles(fs, pn); };
+    var pAddOne = $('tbPatchAddOne');
+    if (pAddOne) pAddOne.onclick = function () {
+      var pn = normalizePn(($('tbPatchPageNo') || {}).value);
+      if (!pn) { patchMsg('追加するページ番号を入力してください', 'error'); return; }
+      patchOneFor = pn;
+      if (pOne) { pOne.value = ''; pOne.click(); }
+    };
+    var pSend = $('tbPatchSend');
+    if (pSend) pSend.onclick = sendPatch;
     window.addEventListener('beforeunload', function (ev) { if (st && st.busy === 'send') { ev.preventDefault(); ev.returnValue = ''; } });
   });
 })();

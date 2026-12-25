@@ -732,3 +732,16 @@ a.se-name { color: #0071e3; text-decoration: none; }
 .tb-diagrec > .btn { margin: 0; }
 .tb-diagrec-body { margin-top: 6px; font-size: 13px; }
 .tb-diagrec-body .tb-dbg-text { margin-bottom: 6px; }
+/* v68 欠けページ一括差し込み・突き合わせ警告 */
+.tb-miss-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.tb-miss-chip { border: 1px solid #e08a00; background: #fff8eb; color: #8a5300; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.tb-miss-chip.queued { border-color: #1d7a35; background: #e6f6ea; color: #1d7a35; }
+.tb-patch-tools { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.tb-patch-manual { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-patch-manual .btn { margin: 0; flex: 0 0 auto; }
+.tb-patch-queue { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.tb-patch-item { display: flex; align-items: center; gap: 8px; padding: 6px; border: 1px solid #e5e5ea; border-radius: 8px; background: #fafafa; }
+.tb-patch-item img { width: 40px; height: 52px; object-fit: cover; border-radius: 4px; background: #eee; flex: 0 0 40px; }
+.tb-patch-pno { width: 5.5em; font-size: 15px; padding: 4px 6px; }
+.tb-patch-item .btn { margin: 0 0 0 auto; }
+.tb-reconcile-warn { margin-top: 4px; font-size: 13px; color: #b3261e; }

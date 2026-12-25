@@ -559,6 +559,80 @@ ok('欠けページ・動画メタ・番号なしコマの表示：「このペ�
     assert.ok(/ページ番号が読めなかったコマ：5枚目/.test(h), h);
   });
 });
+// ---- v68：tb_subject_status 欠けチップ表示・tb_patch_pages 複数チャンク差し込み・reconcile 表示
+ok('教科選択で tb_subject_status を呼び、全欠けページのチップを表示する', function () {
+  var st = { ok: true, subject: '数学', exists: true, totalEntries: 145, numberedCount: 145, unnumberedCount: 0, unreadableCount: 440,
+             pageRange: '1-166', missing: ['7', '8', '10', '160'], updatedAt: '2026-12-25T10:00:00+09:00' };
+  env = makeEnv({ api: function (n) { if (n === 'tb_subject_status') return st; if (n === 'tb_list') return { jobs: [], checkedAt: '10:00' }; } });
+  return loadList(env).then(function () {
+    env.$('tbSubject').value = '数学';
+    env.$('tbSubject').onchange();
+    return tick(50);
+  }).then(function () {
+    assert.ok(env.apiCalls.indexOf('tb_subject_status') >= 0);
+    assert.ok(/欠け 4ページ/.test(env.$('tbPatchSummary').textContent), env.$('tbPatchSummary').textContent);
+    assert.ok(/\[読めない\] 440箇所/.test(env.$('tbPatchSummary').textContent), env.$('tbPatchSummary').textContent);
+    var ch = env.$('tbPatchMissing').innerHTML;
+    assert.ok(/data-pn="7">p\.7</.test(ch) && /data-pn="160">p\.160</.test(ch), ch);
+  });
+});
+ok('tb_patch_pages：複数写真を一括追加すると未キュー欠け番号を自動割当し、チャンク送信できる', function () {
+  var st = { ok: true, subject: '数学', exists: true, totalEntries: 10, numberedCount: 10, unnumberedCount: 0, unreadableCount: 0,
+             pageRange: '1-13', missing: ['4', '5', '6'], updatedAt: '' };
+  var chunkSeq = 0;
+  env = makeEnv({ padData: 1200000, api: function (n, p) {
+    if (n === 'tb_subject_status') return st;
+    if (n === 'tb_list') return { jobs: [], checkedAt: '10:00' };
+    if (n === 'tb_patch_pages') {
+      chunkSeq++;
+      return { ok: true, jobId: 'JPATCH', stage: p.final ? '書き起こし中' : '送信中', received: p.pages.length, expected: p.totalFrames, source: 'photo_patch' };
+    }
+  } });
+  // FakeImage が canvas.toDataURL を返すため、padData が反映される
+  return loadList(env).then(function () {
+    env.$('tbSubject').value = '数学';
+    env.$('tbSubject').onchange();
+    return tick(50);
+  }).then(function () {
+    var inp = env.$('tbPatchMultiIn');
+    inp.files = [{ size: 100, type: 'image/jpeg' }, { size: 100, type: 'image/jpeg' }, { size: 100, type: 'image/jpeg' }];
+    inp.onchange.call(inp);
+    return tick(120);
+  }).then(function () {
+    var qh = env.$('tbPatchQueue').innerHTML;
+    assert.ok(/value="4"/.test(qh) && /value="5"/.test(qh) && /value="6"/.test(qh), qh);
+    assert.strictEqual(env.$('tbPatchSend').textContent, '3ページを差し込む');
+    return env.$('tbPatchSend').onclick();
+  }).then(function () {
+    return tick(120);
+  }).then(function () {
+    var calls = env.apiLog.filter(function (x) { return x[0] === 'tb_patch_pages'; });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0][1].totalFrames, 3);
+    assert.strictEqual(calls[0][1].pages.map(function (p) { return p.pageNumber; }).join(','), '4,5,6');
+    assert.ok(/差し込みを受け付けました/.test(env.$('tbPatchMsg').textContent), env.$('tbPatchMsg').textContent);
+  });
+});
+ok('jobsHtml：写真差し込みラベル・番号推定件数・突き合わせ不一致警告を表示する', function () {
+  var jPatch = jobAt('JP', '書き起こし済み', '2026-12-25T10:00:00+09:00', { source: 'photo_patch', pageRange: '7-12' });
+  var jWarn = jobAt('JW', '書き起こし済み', '2026-12-25T09:00:00+09:00', {
+    source: 'video', pageRange: '49-53',
+    reconcile: {
+      expected: 5, received: 5, ok: 5, failed: 0, entries: 4,
+      inferred: [{ n: 1, pageNumber: '49', source: 'inferred_head' }],
+      dropped: [{ n: 3, pageNumber: '', why: '重複' }],
+      missing: ['51'], shortfall: 1, okMatch: false
+    }
+  });
+  env = makeEnv({ api: function (n) { if (n === 'tb_list') return { jobs: [jPatch, jWarn], checkedAt: '10:30' }; } });
+  var box = jobsBox(env);
+  return loadList(env).then(function () {
+    var h = box.innerHTML;
+    assert.ok(/写真差し込み/.test(h), h);
+    assert.ok(/番号を推定：1件（1枚目→p\.49）/.test(h), h);
+    assert.ok(/突き合わせ不一致：投入 5枚に対し反映 4件（不足 1件）/.test(h), h);
+  });
+});
 if (process.env.FAKE_IDB) {
   // 本物に近い IndexedDB（fake-indexeddb）で、控えが「画面を開き直しても」残ること：FAKE_IDB=<fake-indexeddb のパス> node tests/textbook_ui_test.js
   ok('IndexedDB：開き直した画面（新しい env）でも控えが読める・30日より古い控えは消える', function () {

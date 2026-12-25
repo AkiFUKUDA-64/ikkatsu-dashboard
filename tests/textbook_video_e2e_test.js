@@ -452,6 +452,54 @@ async function decodeJobPages(pCdp, jobId) {
     const mergedB = JSON.parse(subj.getFilesByName('教科書読み取り_偽科目.json').next().getBlob().getDataAsString());
     assert.deepStrictEqual(mergedB.pages.map((p) => p.page_number), ['10', '11', '12', '13', '14']);
     console.log('[Sample B] OK: detected missing=[12], Discord notified, UI retake button shown, after tb_retake(p.12) missing=[], merged=' + mergedB.pages.map((p) => 'p.' + p.page_number).join(', '));
+
+    // ---------- サンプルC: 章頭番号なし(p.20) + 途中読取不能(p.22) + 欠け(p.24) を tb_patch_pages で差し込み→欠け0 ----------
+    const subjC = M.root.createFolder('偽科目C');
+    const jpgC = (mark) => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.from('MARK:' + mark)]).toString('base64');
+    const prevResolver = geminiPageResolver;
+    const cMap = new Map();
+    geminiPageResolver = (b64) => {
+      if (cMap.has(b64)) return cMap.get(b64);
+      const raw = Buffer.from(b64, 'base64').toString('utf8');
+      if (raw.includes('MARK:')) {
+        const pn = raw.split('MARK:')[1];
+        return pn === 'none' ? '' : pn;
+      }
+      return prevResolver ? prevResolver(b64) : '0';
+    };
+    const rC = M.call('tb_video_ingest', {
+      subject: '偽科目C',
+      totalFrames: 5,
+      pageRange: { start: 20, end: 25 },
+      frames: [
+        { seq: 1, image: 'data:image/jpeg;base64,' + jpgC('none') },
+        { seq: 2, image: 'data:image/jpeg;base64,' + jpgC('21') },
+        { seq: 3, image: 'data:image/jpeg;base64,' + jpgC('none') },
+        { seq: 4, image: 'data:image/jpeg;base64,' + jpgC('23') },
+        { seq: 5, image: 'data:image/jpeg;base64,' + jpgC('25') }
+      ]
+    });
+    assert.ok(rC.ok);
+    M.vm.runInContext('textbookRun()', M.ctx);
+    const jobCDone = JSON.parse(M.root.getFilesByName('textbook_jobs.json').next().getBlob().getDataAsString()).jobs.find((j) => j.id === rC.jobId);
+    assert.deepStrictEqual(jobCDone.pages.map((p) => p.page_number), ['20', '21', '22', '23', '25'], '章頭p.20と途中p.22が推定される');
+    assert.deepStrictEqual(jobCDone.missing, ['24'], '欠けはp.24のみ');
+    const stC0 = M.call('tb_subject_status', { subject: '偽科目C' });
+    assert.deepStrictEqual(stC0.missing, ['24']);
+    const pC = M.call('tb_patch_pages', {
+      subject: '偽科目C',
+      totalFrames: 1,
+      final: true,
+      pages: [{ seq: 1, pageNumber: '24', image: 'data:image/jpeg;base64,' + jpgC('21') }] // OCRが隣ページ21を誤読しても24優先
+    });
+    assert.ok(pC.ok && pC.source === 'photo_patch');
+    M.vm.runInContext('textbookRun()', M.ctx);
+    const stC1 = M.call('tb_subject_status', { subject: '偽科目C' });
+    assert.deepStrictEqual(stC1.missing, [], 'tb_patch_pages 後に欠け 0');
+    const mergedC = JSON.parse(subjC.getFilesByName('教科書読み取り_偽科目C.json').next().getBlob().getDataAsString());
+    assert.deepStrictEqual(mergedC.pages.map((p) => p.page_number), ['20', '21', '22', '23', '24', '25']);
+    console.log('[Sample C] OK: head/interp inferred [20,21,22,23,25], missing=[24] patched via tb_patch_pages (user_override), final missing=[]');
+
     console.log('E2E 検証 完了（全件 OK）');
   } finally {
     try { pCdp.close(); } catch (e) {}

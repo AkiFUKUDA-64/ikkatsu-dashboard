@@ -12,26 +12,26 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=67">
+  <link rel="stylesheet" href="css/app.css?v=68">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=67"></script>
-  <script src="js/api.js?v=67"></script>
-  <script src="js/auth.js?v=67"></script>
-  <script src="js/app.js?v=67"></script>
-  <script src="js/camera.js?v=67"></script>
-  <script src="js/scores.js?v=67"></script>
-  <script src="js/jump.js?v=67"></script>
-  <script src="js/update.js?v=67"></script>
-  <script src="js/mdview.js?v=67"></script>
-  <script src="js/aitips.js?v=67"></script>
-  <script src="js/inbox.js?v=67"></script>
-  <script src="js/sweepposts.js?v=67"></script>
-  <script src="js/textbook.js?v=67"></script>
-  <script src="js/sweepentries.js?v=67"></script>
-  <script src="js/route.js?v=67"></script>
-  <script src="js/ledger.js?v=67"></script>
-  <script src="js/notes.js?v=67" defer></script>
-  <script src="js/dash.js?v=67" defer></script>
+  <script src="config.js?v=68"></script>
+  <script src="js/api.js?v=68"></script>
+  <script src="js/auth.js?v=68"></script>
+  <script src="js/app.js?v=68"></script>
+  <script src="js/camera.js?v=68"></script>
+  <script src="js/scores.js?v=68"></script>
+  <script src="js/jump.js?v=68"></script>
+  <script src="js/update.js?v=68"></script>
+  <script src="js/mdview.js?v=68"></script>
+  <script src="js/aitips.js?v=68"></script>
+  <script src="js/inbox.js?v=68"></script>
+  <script src="js/sweepposts.js?v=68"></script>
+  <script src="js/textbook.js?v=68"></script>
+  <script src="js/sweepentries.js?v=68"></script>
+  <script src="js/route.js?v=68"></script>
+  <script src="js/ledger.js?v=68"></script>
+  <script src="js/notes.js?v=68" defer></script>
+  <script src="js/dash.js?v=68" defer></script>
 </head>
 <body>
 <header>
@@ -452,7 +452,7 @@
       <label class="field" for="tbPages">ページ数（任意。分かっていれば入れると、その数に合わせて区切ります。空なら自動）</label>
       <input type="number" id="tbPages" class="tb-pages" min="1" max="40" step="1" inputmode="numeric" placeholder="自動">
       <div class="tb-range">
-        <label class="field" for="tbStartPage">ページ範囲（任意・欠け検出用）</label>
+        <label class="field" for="tbStartPage">ページ範囲（任意・番号推定＆欠け検出用）</label>
         <div class="tb-range-row"><input type="number" id="tbStartPage" class="tb-pages" min="1" step="1" inputmode="numeric" placeholder="開始"><span>〜</span><input type="number" id="tbEndPage" class="tb-pages" min="1" step="1" inputmode="numeric" placeholder="終了"></div>
       </div>
       <div class="tb-pick">
@@ -461,6 +461,24 @@
       </div>
       <div class="muted" id="tbPickHint">先に教科を選んでください</div>
       <div class="muted tb-howto">撮り方：ページをめくりながら、各ページで0.5〜1秒ほど止めてください（最大40ページ）。動画からめくり途中・ブレ・重複コマを自動で除いて切り出し、ページ番号順に整理します。欠けたページが見つかったら、そのページだけ再撮影できます。動画本体は送らず、切り出したコマをまとめて送ります</div>
+    </section>
+    <section class="card hidden" id="tbPatchCard">
+      <h2>まとめの状況・欠けページの差し込み</h2>
+      <div id="tbPatchSummary" class="muted" style="font-size:13px"></div>
+      <div id="tbPatchMissing" class="tb-miss-chips"></div>
+      <div class="tb-patch-tools">
+        <label class="filepick">＋ 欠けページの写真をまとめて選ぶ<input type="file" accept="image/*" multiple id="tbPatchMultiIn"></label>
+        <div class="tb-patch-manual">
+          <input type="text" id="tbPatchPageNo" class="tb-pages" inputmode="numeric" placeholder="p番号">
+          <button type="button" id="tbPatchAddOne" class="btn secondary small">この番号で1枚追加</button>
+        </div>
+      </div>
+      <div id="tbPatchQueue" class="tb-patch-queue"></div>
+      <div id="tbPatchActions" class="hidden">
+        <button type="button" id="tbPatchSend" class="btn">0ページを差し込む</button>
+      </div>
+      <div id="tbPatchMsg" class="muted" role="status"></div>
+      <input type="file" id="tbPatchOneIn" accept="image/*" class="hidden" aria-hidden="true">
     </section>
     <section class="card hidden" id="tbWork">
       <div id="tbWorkText">…</div>
