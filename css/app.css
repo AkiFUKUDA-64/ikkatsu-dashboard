@@ -458,7 +458,6 @@ html.ait-lock #aitStack, html.ait-lock .ait-btns, html.ait-lock .ait-under { tou
 /* 懸賞：承認の結果 */
 .cand .swap { margin-top: 6px; font-size: 13px; }
 .cand .swap .cs { display: inline; }
-.cand .swRetry { margin-top: 6px; }
 
 /* AI活用：まとめて会議に出す（v34） */
 .ait-group { margin-bottom: 14px; }
@@ -777,3 +776,13 @@ a.swb-cname { color: #0071e3; }
 .swb-ibtns .btn { margin-top: 0; padding: 6px 14px; font-size: 13px; }
 .swb-ready-item { background: #f8fcf9; border-color: #cde8d5; }
 .sc-wrap { margin-bottom: 12px; }
+/* v75 今日の応募内訳・明細・最終記録時刻 */
+.se-today-mini { margin-left: 6px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #fff4e0; color: #8a5300; }
+.se-today-mini.ok { background: #e8f5ec; color: #165a2b; }
+.se-slots { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: #6e6e73; }
+.se-upd { color: #8e8e93; }
+.se-today { margin-top: 8px; font-size: 13px; }
+.se-today summary { cursor: pointer; color: #0071e3; }
+.se-today-list { margin-top: 6px; border-top: 1px solid #eee; }
+.se-trow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #f0f0f2; font-size: 13px; }
+.se-trow:last-child { border-bottom: none; }

@@ -95,7 +95,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v74';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v75';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
@@ -252,13 +252,61 @@ async function launchChrome(url) {
     assert.ok(mlPosts.some(p => p.id === nightPost.id && p.status === 'approved'));
     console.log('  ok  6: 機械層再開後の a3Tick() で保留投稿案と承認オーバーレイが完全同期');
 
-    // 7. 懸賞タブで実行待ち一覧表示＆「承認を取り消す」が動作
+    // 7. 懸賞タブで実行待ち一覧表示＆「承認を取り消す」＆旧代理応募ボタンの完全削除を確認
     await ch.evalJs(`document.querySelector('#menu button[data-page="自動化"][data-tab="sweep"]').click()`);
     await ch.waitFor('/承認済み・実行待ち（8件）/.test(document.getElementById("scBox").textContent)');
+    const noProxy = await ch.evalJs(`({
+      hasSendChecked: !!document.getElementById('swSendChecked'),
+      hasSendAll: !!document.getElementById('swSendAll'),
+      chkCount: document.querySelectorAll('.swChk').length,
+      retryCount: document.querySelectorAll('.swRetry').length,
+      hasSubmitSweepApprove: typeof window.RUN.submitSweepApprove !== 'undefined'
+    })`);
+    assert.strictEqual(noProxy.hasSendChecked, false, '8: 旧「チェックしたものを代理応募」ボタンが無い');
+    assert.strictEqual(noProxy.hasSendAll, false, '8: 旧「全部を代理応募」ボタンが無い');
+    assert.strictEqual(noProxy.chkCount, 0, '8: 旧代理応募チェックボックスが無い');
+    assert.strictEqual(noProxy.retryCount, 0, '8: 旧もう一度承認（代理応募）ボタンが無い');
+    assert.strictEqual(noProxy.hasSubmitSweepApprove, false, '8: RUN.submitSweepApprove が削除されている');
     await ch.evalJs(`document.querySelector('#scBox [data-sc-act="cancel"][data-id="m_1"]').click()`);
     await ch.waitFor('/承認済み・実行待ち（7件）/.test(document.getElementById("scBox").textContent)');
     assert.strictEqual(muse('sweep_ready', {}).candidates.length, 7);
-    console.log('  ok  7: 懸賞タブの実行待ち表示＆承認取り消し正常動作');
+    console.log('  ok  7・8: 懸賞タブの実行待ち・取り消し＆旧代理応募ボタン/コードの完全削除を確認');
+
+    // 9. 今日（2026-12-26）の応募数整合性：朝11件・昼10件（計21件）を sw_entry バッチ＋sc_result で記録し画面表示を検証
+    const morningBatch = [];
+    for (let k = 1; k <= 11; k++) {
+      morningBatch.push({ id: 'x:am-' + k, platform: 'x', name: '朝実績 ' + k, prize: '賞品' + k, applied_at: '2026-12-26T10:05:00+09:00' });
+    }
+    assert.ok(muse('sw_entry', { entries: morningBatch }).ok);
+    const noonBatch = [];
+    for (let k = 1; k <= 8; k++) {
+      noonBatch.push({ id: 'x:pm-' + k, platform: 'x', name: '昼実績 ' + k, prize: '昼賞品' + k, applied_at: '2026-12-26T13:30:00+09:00' });
+    }
+    assert.ok(muse('sw_entry', { entries: noonBatch }).ok);
+    // 残り2件は sc_result(done) 経由（昼13:45実行）で自動反映させ、朝11＋昼10＝計21件にする
+    const sr2 = muse('sc_result', { results: [
+      { id: 'm_2', status: 'done', applied_at: '2026-12-26T13:45:00+09:00', result_url: 'https://x.com/me/status/801' },
+      { id: 'm_3', status: 'done', applied_at: '2026-12-26T13:46:00+09:00', result_url: 'https://x.com/me/status/802' }
+    ] });
+    assert.ok(sr2.ok && sr2.recordedEntries === 2, JSON.stringify(sr2));
+
+    await ch.evalJs(`document.getElementById('swReload').click()`);
+    await ch.waitFor('/今日 21件/.test(document.getElementById("seTodayBadge").textContent)');
+    await ch.evalJs(`document.querySelector('#seSection > summary').click()`);
+    await ch.waitFor('/朝 11件/.test(document.getElementById("seList").textContent) && /昼 10件/.test(document.getElementById("seList").textContent)');
+    const countDom = await ch.evalJs(`({
+      badge: document.getElementById('seTodayBadge').textContent,
+      topText: document.querySelector('#seList .se-xtop').textContent,
+      slotsText: document.querySelector('#seList .se-slots').textContent,
+      detailSum: document.querySelector('#seList .se-today summary').textContent,
+      detailRows: document.querySelectorAll('#seList .se-trow').length
+    })`);
+    assert.strictEqual(countDom.badge, '今日 21件');
+    assert.ok(/今日のX応募21件/.test(countDom.topText.replace(/\s+/g, '')), countDom.topText);
+    assert.ok(/朝 11件 ／ 昼 10件 ／ 夜 0件/.test(countDom.slotsText) && /最終記録 12\/26/.test(countDom.slotsText), countDom.slotsText);
+    assert.strictEqual(countDom.detailSum, '今日記録された応募を見る（21件）');
+    assert.strictEqual(countDom.detailRows, 21);
+    console.log('  ok  9: 今日の応募数整合（朝11＋昼10＝21件・内訳・最終記録時刻・明細21件が画面と完全一致）');
 
     assert.deepStrictEqual(ch.pageErrors, [], 'ページエラーゼロ: ' + ch.pageErrors.join('\n'));
     console.log('\nsweep_approval_e2e_test 完了（全項目 OK）');

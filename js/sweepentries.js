@@ -18,6 +18,8 @@
 
   function e(s) { return esc(s == null ? '' : s); }
   function md(d) { var m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? (+m[1]) + '/' + (+m[2]) : ''; }
+  function mdhm(iso) { var m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/); return m ? (+m[1]) + '/' + (+m[2]) + ' ' + m[3] : ''; }
+  function hhmm(iso) { var m = String(iso || '').match(/T(\d{2}:\d{2})/); return m ? m[1] : ''; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function ymd(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
   function lastDay(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
@@ -139,10 +141,48 @@
     cnt.classList.toggle('zero', shown === 0);
     var sec = $('seSection');
     if (sec && sec.tagName === 'DETAILS' && data.won && data.won.length) sec.open = true;
-    var n = data.todayX, max = data.xGoalMax, min = data.xGoalMin;
+    var n = Number(data.todayX) || 0, nWeb = Number(data.todayWeb) || 0, nTotal = data.todayTotal != null ? Number(data.todayTotal) : (n + nWeb);
+    var max = data.xGoalMax || 15, min = data.xGoalMin || 10;
+    var tb = $('seTodayBadge');
+    if (tb) {
+      tb.textContent = '今日 ' + nTotal + '件';
+      tb.classList.toggle('hidden', false);
+      tb.classList.toggle('ok', nTotal >= min);
+    }
     var pct = Math.min(100, Math.round(n / max * 100));
-    var h = '<div class="se-x"><div class="se-xtop"><span>今日のX応募</span><b>' + e(n) + '件</b><span class="muted">/ 目標' + e(min) + '〜' + e(max) + '件</span></div>' +
-      '<div class="se-bar"><div class="' + (n >= min ? 'ok' : '') + '" style="width:' + pct + '%"></div><i style="left:' + Math.round(min / max * 100) + '%"></i></div></div>';
+    var titleLbl = nWeb > 0 ? '今日の応募' : '今日のX応募';
+    var subGoal = nWeb > 0
+      ? '（X ' + n + '・サイト ' + nWeb + '）'
+      : ('/ 目標' + min + '〜' + max + '件' + (n > max ? '（+' + (n - max) + '件）' : ''));
+    var h = '<div class="se-x"><div class="se-xtop"><span>' + e(titleLbl) + '</span><b>' + e(nWeb > 0 ? nTotal : n) + '件</b><span class="muted">' + e(subGoal) + '</span></div>' +
+      '<div class="se-bar"><div class="' + (n >= min ? 'ok' : '') + '" style="width:' + pct + '%"></div><i style="left:' + Math.round(min / max * 100) + '%"></i></div>';
+    var bs = data.todayBySlot || null;
+    var slots = [];
+    if (bs) {
+      slots.push('朝 ' + (bs.morning || 0) + '件');
+      slots.push('昼 ' + (bs.noon || 0) + '件');
+      slots.push('夜 ' + (bs.night || 0) + '件');
+      if (bs.other) slots.push('時刻なし ' + bs.other + '件');
+    }
+    var upd = mdhm(data.entriesUpdatedAt);
+    if (slots.length || upd) {
+      h += '<div class="se-slots">' + (slots.length ? '<span>' + e(slots.join(' ／ ')) + '</span>' : '') +
+        (upd ? '<span class="se-upd">最終記録 ' + e(upd) + '</span>' : '') + '</div>';
+    }
+    var tItems = data.todayItems || [];
+    if (tItems.length) {
+      h += '<details class="se-today"><summary>今日記録された応募を見る（' + tItems.length + '件）</summary><div class="se-today-list">' +
+        tItems.map(function (it) {
+          var tm = hhmm(it.appliedAt);
+          var nm = /^https:\/\//.test(it.url || '')
+            ? '<a class="se-name" href="' + e(it.url) + '" target="_blank" rel="noopener noreferrer">' + e(it.name) + '</a>'
+            : '<span class="se-name">' + e(it.name) + '</span>';
+          return '<div class="se-trow"><span class="sp-slot">' + e(it.slotLabel || '') + (tm ? ' ' + e(tm) : '') + '</span>' +
+            '<span class="se-plat ' + e(it.platform) + '">' + e(MARK[it.platform] || it.platform) + '</span>' + nm +
+            (it.prize ? '<span class="se-prize">' + e(it.prize) + '</span>' : '') + '</div>';
+        }).join('') + '</div></details>';
+    }
+    h += '</div>';
     if (data.won.length) {
       h += '<div class="subhead se-wonhead">当選 ' + data.won.length + '件</div><div class="se-won">' + data.won.map(function (o) {
         var b = !o.ackedAt ? '<button type="button" class="btn small" data-ack="' + e(o.id) + '"' + (acking[o.id] ? ' disabled' : '') + '>確認した</button>' : '';

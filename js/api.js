@@ -11,7 +11,6 @@
   var FRESH_MS = 45000;   // これより新しい結果は取り直さない（全画面まとめ読みの直後など）
   // 書き込みが成功したら、関係する読み込みの前回分を捨てる（古い表示が一瞬戻らないように）
   var INVALIDATES = {
-    sweep_approve: ['sweep', 'user_actions', 'bundle'],
     sc_decide: ['sweep', 'user_actions', 'bundle'],
     sp_decide: ['sweep', 'user_actions', 'bundle'],
     sweep_batch_decide: ['sweep', 'user_actions', 'bundle'],
@@ -140,7 +139,7 @@
     getUserActions: 'user_actions', getAutomations: 'automations', getSweep: 'sweep', getMeetings: 'meetings',
     getExamSubjects: 'exam_subjects', getGradRecords: 'grad_records', gradRecordAdd: 'grad_record_add', gradRecordEdit: 'grad_record_edit', gradRecordDelete: 'grad_record_delete', getGrades: 'grades', getReports: 'reports', getGradDev: 'grad_dev', getGuard: 'guard',
     getBundle: 'bundle',
-    submitSweepApprove: 'sweep_approve', submitMeetingDecide: 'meeting_decide',
+    submitMeetingDecide: 'meeting_decide',
     submitReportStart: 'report_start', submitReportApprove: 'report_approve', submitReportFinish: 'report_finish',
     submitReportStartManual: 'report_start_manual', submitReportStartManualGo: 'report_start_manual_go', submitExamPredict: 'exam_predict',
     saveReportImage: 'report_image_save', captureSave: 'capture_save',

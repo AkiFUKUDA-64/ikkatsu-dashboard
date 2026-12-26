@@ -4,7 +4,6 @@
 //   承認すると「承認済み・実行待ち」になり Discord「懸賞」へ通知（自動実行は始まらず、本人が Muse アプリで一言送ると実行開始）。
 // ・はい/いいえでさばく山：左＝はい、右＝いいえ、上＝あとで（この回の最後へ）
 //   懸賞の応募候補（Muse提出 sc）：はい＝承認（実行待ちへ）／いいえ＝却下
-//   懸賞の応募候補（シート由来 sweep）：はい＝代理応募を頼む（sweep_approve）／いいえ＝見送り
 //   投稿予定（post）：はい＝この文で承認（実行待ちへ）／いいえ＝却下
 //   レポート承認：はい＝承認（report_approve・コメントなし）／いいえ＝レポート画面へ
 //   止まっている通知（監視・同期・献立・集中ガード）：はい＝見た（中身が変わるまで隠す）／いいえ＝その画面へ
@@ -23,9 +22,9 @@
   var pending = [];        // 10秒待ちの送信 {item, label, timer, until, run}
   var inflight = {};
   var UNDO_SEC = 10, SENT_KEY = 'ikkatsu_inbox_sent', SENT_DAYS = 1, POST_MAX = 280;
-  var TAGS = { sc: '懸賞候補', sweep: '懸賞の応募候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定', tb: '教科書読み取り' };
-  var YES = { sc: '承認（実行待ちへ）', sweep: '応募を頼む', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認', tb: '見た' };
-  var NO = { sc: '却下', sweep: '見送り', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下', tb: '教科書画面へ' };
+  var TAGS = { sc: '懸賞候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定', tb: '教科書読み取り' };
+  var YES = { sc: '承認（実行待ちへ）', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認', tb: '見た' };
+  var NO = { sc: '却下', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下', tb: '教科書画面へ' };
   var POST_KIND = { normal: '通常投稿', campaign_quote: 'キャンペーン（引用）', campaign_reply: 'キャンペーン（返信）' };
 
   function e(s) { return esc(s == null ? '' : s); }
@@ -425,7 +424,7 @@
     }
     addActionIf(function (a) { return a.project === 'sweep'; });
     if (inbox && !hasSweepAction) {
-      var sweeps = swipeItems().filter(function (x) { return x.kind === 'sweep' || x.kind === 'sc'; }).length;
+      var sweeps = swipeItems().filter(function (x) { return x.kind === 'sc'; }).length;
       if (sweeps) rows.push({ kind: 'sweep', label: '懸賞の応募候補 ' + sweeps + '件' });
     }
     if (inbox) {
@@ -544,9 +543,9 @@
 
   function cardBody(x) {
     var h = '<div class="ait-top"><span class="ib-tag ib-' + e(x.kind) + '">' + e(TAGS[x.kind]) + '</span>' +
-      ((x.kind === 'sweep' || x.kind === 'sc') && x.warn ? '<span class="ait-badge warn">要注意</span>' : '') +
+      (x.kind === 'sc' && x.warn ? '<span class="ait-badge warn">要注意</span>' : '') +
       (x.batchLabel ? '<span class="sp-slot">' + e(x.batchLabel) + '</span>' : '') + '</div>';
-    if (x.kind === 'sweep' || x.kind === 'sc') {
+    if (x.kind === 'sc') {
       h += '<h3>' + e(x.title) + '</h3><dl class="ib-dl">' +
         (x.deadline ? '<dt>締切</dt><dd>' + e(x.deadline) + '</dd>' : '') +
         (x.prize ? '<dt>賞品</dt><dd>' + e(x.prize) + '</dd>' : '') +
@@ -641,7 +640,6 @@
       deck.shift();
       if (x.kind === 'notice' || x.kind === 'tb') record(x, 'seen');
       else if (x.kind === 'sc') later(x, '「' + x.title + '」を承認（実行待ちへ）します', function () { return api('sc_decide', { id: x.id, decision: 'approve' }); }, '承認済み・実行待ちにしました');
-      else if (x.kind === 'sweep') later(x, '「' + x.title + '」の代理応募を頼みます', function () { return api('sweep_approve', { ids: [x.id] }); }, '代理応募を頼みました');
       else if (x.kind === 'report') later(x, x.rpt + ' を承認します', function () { return api('report_approve', { rpt: x.rpt, comment: '' }); }, '承認しました');
       else if (x.kind === 'rule') later(x, x.tabName + ' に提案を書きます', function () { return api('rule_proposal_decide', { id: x.id, yes: true }); }, 'ルールのシートに書きました');
       else if (x.kind === 'post') later(x, '投稿予定を承認します', function () { return api('sp_decide', { id: x.id, decision: 'approve' }); }, '承認済み・実行待ちにしました（Museアプリで一言送ると開始）');
@@ -650,7 +648,6 @@
     }
     // いいえ
     if (x.kind === 'sc') { deck.shift(); later(x, '「' + x.title + '」を却下します', function () { return api('sc_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
-    if (x.kind === 'sweep') { deck.shift(); record(x, 'skip'); renderDeck(); return; }
     if (x.kind === 'post') { deck.shift(); later(x, '投稿予定を却下します', function () { return api('sp_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
     if (x.kind === 'rule') { deck.shift(); later(x, x.tabName + ' の提案を却下します', function () { return api('rule_proposal_decide', { id: x.id, yes: false }); }, '却下しました（同じ提案は30日出ません）'); renderDeck(); return; }
     // レポート・通知・教科書のいいえ：その画面へ（記録しない）

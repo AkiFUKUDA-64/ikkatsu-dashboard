@@ -103,8 +103,9 @@ M.coll('aitc_put', {
 });
 M.call('ai_tips_decide', { id: 'c1', d: 'adopt' });
 
-// 懸賞X投稿予定（1件）
+// 懸賞X投稿予定（1件）＋懸賞候補（単一ストア 1件）
 M.post({ action: 'sp_submit', skey: M.props.SWEEP_POST_KEY_MUSE, params: { text: 'テスト投稿予定です' } });
+M.post({ action: 'sc_submit', skey: M.props.SWEEP_POST_KEY_MUSE, params: { slot: 'morning', items: [{ id: 'sw1', name: '偽懸賞A', deadline: '2026-12-30', url: 'https://example.com/sw1', verdict: 'OK', note: '', prize: 'ギフト券' }] } });
 
 // 運用台帳（最初は全件正常にセットアップ。mode: false=正常 / true=個別異常 / 'obs_stale'=ops_observed生成停止）
 function setLedgerState(mode) {
@@ -176,7 +177,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v74';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v75';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
