@@ -176,7 +176,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v73';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v74';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));

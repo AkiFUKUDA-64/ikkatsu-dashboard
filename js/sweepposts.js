@@ -1,6 +1,6 @@
-// 懸賞用 X アカウントの投稿予定（v38〜）：懸賞画面の「投稿予定」。Muse が積んだ文面を見て、直して、承認・却下する（投稿は Muse）。
+// 懸賞用 X アカウントの投稿予定（v38〜・v74 枠見直し＆停止中保留＆実行待ち表示）：懸賞画面の「投稿予定」。Muse が積んだ文面を見て、直して、承認・却下する。
 // ・承認待ち：文面を直せる（X の文字数を出す。全角2・半角1・URL 23、280まで）。承認・却下は10秒の「取り消す」のあとに送る
-// ・承認済み（投稿待ち）：12時間たっても投稿されないものに印
+// ・承認済み・実行待ち：本人が Muse アプリを開いて懸賞チャットで一言送ると実行開始。12時間たっても未投稿のものに印
 // ・最近の結果：投稿済み（リンク）・失敗・却下
 // ・中身は外から来た文なので必ず esc() を通す。リンクは https のものだけ
 (function () {
@@ -38,6 +38,8 @@
 
   function head(p) {
     return '<div class="sp-top"><span class="sp-kind">' + e(KIND[p.kind] || p.kind) + '</span>' +
+      (p.slot ? '<span class="sp-slot">' + e(p.batchLabel || p.slotLabel) + '</span>' : '') +
+      (p.queued ? '<span class="sp-queued">保留同期待ち</span>' : '') +
       (p.campaign ? '<span class="sp-camp">' + e(p.campaign) + '</span>' : '') +
       (p.deadline ? '<span class="muted">締切 ' + e(p.deadline) + '</span>' : '') +
       '<span class="muted">積んだ ' + e(hm(p.requestedAt)) + '</span></div>';
@@ -49,7 +51,17 @@
     var pend = data.pending.filter(function (p) { return !inflight[p.id]; });
     cnt.textContent = pend.length + '件';
     cnt.classList.toggle('zero', pend.length === 0);
-    var h = '<div class="muted sp-note">Muse が積んだ文面です。直してから承認できます（元の文も残ります）。今日積まれた数 ' + e(data.todaySubmitted) + '/' + e(data.dailyLimit) + '</div>';
+    var rem = data.remaining != null ? data.remaining : Math.max(0, (data.dailyLimit || 0) - (data.todaySubmitted || 0));
+    var rej = Number(data.todayRejected) || 0;
+    var h = '';
+    if (data.machineStopped || data.fallback) {
+      h += '<div class="sp-banner">' + e(data.machineStopped
+        ? '機械層が自動停止中（APPROVAL_STOP）のため保留モードです。承認・却下はそのまま行え、再開後に自動同期されます。'
+        : (data.notice || '機械層に届かないため保留モードで動作中です。')) + '</div>';
+    } else if (data.queuedCount > 0) {
+      h += '<div class="sp-banner info">機械層への同期待ち（保留）が ' + e(data.queuedCount) + '件あります（承認・実行待ちは通常どおり機能します）。</div>';
+    }
+    h += '<div class="muted sp-note">Muse が積んだ文面です。直してから承認できます（元の文も残ります）。今日使った枠 ' + e(data.todaySubmitted) + '/' + e(data.dailyLimit) + '件（残り ' + e(rem) + '件' + (rej ? '・却下 ' + e(rej) + '件は枠に戻済み' : '') + '）</div>';
     h += pend.length ? pend.map(function (p) {
       var text = edits[p.id] != null ? edits[p.id] : p.postText, w = weight(text), wait = waiting[p.id];
       return '<div class="sp-card" id="sp_' + e(p.id) + '">' + head(p) +
@@ -61,10 +73,12 @@
         '<div class="sp-msg" id="spm_' + e(p.id) + '"></div></div>';
     }).join('') : '<div class="muted">承認待ちの投稿予定はありません</div>';
     if (data.approved.length) {
-      h += '<div class="subhead">承認済み（投稿待ち）</div>' + data.approved.map(function (p) {
-        return '<div class="sp-card done">' + head(p) + '<div class="sp-body">' + e(p.postText) + '</div>' +
-          '<div class="muted">承認 ' + e(hm(p.decidedAt)) + (p.edited ? '・直した文' : '') + (p.overdue ? '　<span class="error">12時間たっても投稿されていません</span>' : '') + '</div></div>';
-      }).join('');
+      h += '<div class="subhead">承認済み・実行待ち（投稿待ち ' + data.approved.length + '件）</div>' +
+        '<div class="muted sp-note">承認しただけでは自動投稿されません。Museアプリを開いて懸賞チャットで一言送ると実行が始まります。</div>' +
+        data.approved.map(function (p) {
+          return '<div class="sp-card done">' + head(p) + '<div class="sp-body">' + e(p.postText) + '</div>' +
+            '<div class="muted">承認 ' + e(hm(p.decidedAt)) + (p.edited ? '・直した文' : '') + (p.claimed ? '・実行中' : '') + (p.overdue ? '　<span class="error">12時間たっても投稿されていません</span>' : '') + '</div></div>';
+        }).join('');
     }
     if (data.history.length) {
       h += '<details class="sp-hist"><summary>最近の結果（' + data.history.length + '件）</summary>' + data.history.map(function (p) {
@@ -118,8 +132,12 @@
       delete inflight[id];
       if (!r.ok) throw new Error(r.error);
       delete edits[id];
-      note((w.act === 'approve' ? '承認しました' : '却下しました') + (r.edited ? '（直した文で投稿されます）' : ''), 'ok');
+      var msg = w.act === 'approve'
+        ? '承認済み・実行待ちにしました' + (r.edited ? '（直した文）' : '') + (r.notify && r.notify.sent ? '・Discord「懸賞」へ通知しました' : '')
+        : '却下しました（当日枠に戻しました）';
+      note(msg, 'ok');
       load();
+      if (window.Inbox && Inbox.load) Inbox.load();
     }).catch(function (err) {
       delete inflight[id];
       note('送れませんでした: ' + err.message, 'error');

@@ -12,6 +12,9 @@
   // 書き込みが成功したら、関係する読み込みの前回分を捨てる（古い表示が一瞬戻らないように）
   var INVALIDATES = {
     sweep_approve: ['sweep', 'user_actions', 'bundle'],
+    sc_decide: ['sweep', 'user_actions', 'bundle'],
+    sp_decide: ['sweep', 'user_actions', 'bundle'],
+    sweep_batch_decide: ['sweep', 'user_actions', 'bundle'],
     rule_proposal_decide: ['guard'],
     meeting_decide: ['meetings', 'user_actions', 'bundle'],
     meeting_propose: ['meetings', 'user_actions', 'bundle'],

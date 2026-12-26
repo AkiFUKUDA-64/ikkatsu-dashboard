@@ -1596,9 +1596,11 @@ function shortDate(s) {
   return m ? (+m[2]) + '/' + (+m[3]) + (m[4] ? ' ' + m[4] : '') : String(s || '');
 }
 
+var scData = null, scBusy = false;
 function loadSweep(force) {
   if (window.SweepPosts) SweepPosts.load();   // 投稿予定（js/sweepposts.js）
   if (window.SweepEntries) SweepEntries.load();   // 応募状況（js/sweepentries.js）
+  loadSweepCandidates();
   var sum = document.getElementById('swSummary');
   setMsg(sum, 'muted', '読み込み中…');
   RUN.withForce(force === true)
@@ -1610,6 +1612,135 @@ function loadSweep(force) {
     .getSweep();
 }
 document.getElementById('swReload').onclick = function () { loadSweep(true); };
+
+function updateSweepHeaderCount() {
+  var cnt = document.getElementById('swCount');
+  if (!cnt) return;
+  var sheetN = (swCands || []).filter(function (c) { return c.kind !== 'ex'; }).length;
+  var scN = scData && scData.pending ? scData.pending.filter(function (c) { return c.kind !== 'ex'; }).length : 0;
+  var total = sheetN + scN;
+  cnt.textContent = total + '件';
+  cnt.classList.toggle('zero', total === 0);
+}
+
+function loadSweepCandidates() {
+  var box = document.getElementById('scBox');
+  if (!box) return;
+  api('sc_list', {}).then(function (d) {
+    scData = d;
+    renderSweepCandidates();
+    updateSweepHeaderCount();
+  }, function (err) {
+    if (err && err.auth) return;
+    box.innerHTML = '<div class="error" style="font-size:13px;margin:8px 0">懸賞候補を読み込めませんでした: ' + esc(err.message) + '</div>';
+  });
+}
+
+function renderSweepCandidates() {
+  var box = document.getElementById('scBox');
+  if (!box || !scData) return;
+  var pend = scData.pending || [], appr = scData.approved || [], run = scData.running || [], hist = scData.history || [];
+  if (!pend.length && !appr.length && !run.length && !hist.length) { box.innerHTML = ''; return; }
+  var ST_LBL = { done: '応募済み', failed: '応募失敗', rejected: '却下' };
+  var h = '<div class="sc-wrap">';
+  if (pend.length) {
+    h += '<div class="subhead" style="margin-top:8px">承認待ち（Muse提出 ' + pend.length + '件）</div>';
+    (scData.batches || []).forEach(function (b) {
+      var approvable = (b.candidates || []).filter(function (c) { return c.kind !== 'ex'; });
+      h += '<details class="swb-batch" open><summary class="swb-head"><span class="swb-bname">' + esc(b.label) + '</span><span class="swb-bcnt">候補 ' + b.candidates.length + '件</span></summary><div class="swb-body">';
+      h += '<div class="swb-batch-act">' +
+        '<button type="button" class="btn small" data-sc-batch="approve" data-batch="' + esc(b.batchId) + '"' + (scBusy || !approvable.length ? ' disabled' : '') + '>この回をすべて承認</button>' +
+        '<button type="button" class="btn secondary small" data-sc-batch="reject" data-batch="' + esc(b.batchId) + '"' + (scBusy ? ' disabled' : '') + '>この回をすべて却下</button></div>';
+      b.candidates.forEach(function (c) {
+        var meta = [];
+        if (c.prize) meta.push('賞品: ' + c.prize);
+        if (c.deadline) meta.push('締切: ' + c.deadline);
+        if (c.action) meta.push(c.action);
+        h += '<div class="swb-item swb-cand ' + esc(c.kind) + '"><div class="swb-ctop">' +
+          (c.url ? '<a class="swb-cname" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.name) + '</a>' : '<span class="swb-cname">' + esc(c.name) + '</span>') +
+          '<span class="badge ' + esc(c.kind) + '">' + esc(c.verdict || 'OK') + '</span></div>' +
+          (meta.length ? '<div class="swb-cmeta muted">' + esc(meta.join(' ・ ')) + '</div>' : '') +
+          (c.note ? '<div class="swb-cnote">' + esc(c.note) + '</div>' : '') +
+          '<div class="swb-ibtns">' +
+            '<button type="button" class="btn small" data-sc-act="approve" data-id="' + esc(c.id) + '"' + (scBusy || c.kind === 'ex' ? ' disabled' : '') + '>承認</button>' +
+            '<button type="button" class="btn secondary small" data-sc-act="reject" data-id="' + esc(c.id) + '"' + (scBusy ? ' disabled' : '') + '>却下</button>' +
+          '</div></div>';
+      });
+      h += '</div></details>';
+    });
+  }
+  if (appr.length) {
+    h += '<div class="subhead">承認済み・実行待ち（' + appr.length + '件）</div>' +
+      '<div class="muted sp-note">自動では開始されません。Museアプリを開いて懸賞チャットで一言送ると実行が始まります。</div>';
+    appr.forEach(function (c) {
+      h += '<div class="swb-item swb-ready-item"><div class="swb-ctop">' +
+        (c.url ? '<a class="swb-cname" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.name) + '</a>' : '<span class="swb-cname">' + esc(c.name) + '</span>') +
+        '<span class="badge pending">実行待ち</span></div>' +
+        '<div class="swb-cmeta muted">' + esc(c.batchLabel) + (c.prize ? '・' + esc(c.prize) : '') + (c.deadline ? '・締切 ' + esc(c.deadline) : '') + '</div>' +
+        '<div class="swb-ibtns"><button type="button" class="btn secondary small" data-sc-act="cancel" data-id="' + esc(c.id) + '"' + (scBusy ? ' disabled' : '') + '>承認を取り消す</button></div></div>';
+    });
+  }
+  if (run.length) {
+    h += '<div class="subhead">実行中（' + run.length + '件）</div>';
+    run.forEach(function (c) {
+      h += '<div class="swb-item"><div class="swb-ctop"><span class="swb-cname">' + esc(c.name) + '</span><span class="badge ok">実行中</span></div>' +
+        '<div class="swb-cmeta muted">' + esc(c.batchLabel) + '</div></div>';
+    });
+  }
+  if (hist.length) {
+    h += '<details class="sp-hist"><summary>懸賞候補の最近の結果（' + hist.length + '件）</summary>' + hist.map(function (c) {
+      return '<div class="entry"><div class="top"><span class="cn">' + esc(c.name) + '</span><span class="badge ' + (c.status === 'done' ? 'ok' : c.status === 'failed' ? 'late' : '') + '">' + esc(ST_LBL[c.status] || c.status) + '</span></div>' +
+        '<div class="cs">' + esc(c.batchLabel) + (c.resultNote ? '・' + esc(c.resultNote) : '') + '</div></div>';
+    }).join('') + '</details>';
+  }
+  h += '</div>';
+  box.innerHTML = h;
+  var out = document.getElementById('swResult');
+  box.querySelectorAll('[data-sc-act]').forEach(function (b) {
+    b.onclick = function () {
+      if (scBusy) return;
+      var id = b.dataset.id, dec = b.dataset.scAct;
+      scBusy = true; renderSweepCandidates();
+      setMsg(out, 'muted', '送信中…');
+      api('sc_decide', { id: id, decision: dec }).then(function (r) {
+        scBusy = false;
+        if (!r || !r.ok) throw new Error((r && r.error) || '処理できませんでした');
+        var msg = dec === 'approve'
+          ? '承認済み・実行待ちにしました' + (r.notify && r.notify.sent ? '（Discord「懸賞」へ通知しました）' : '')
+          : dec === 'cancel' ? '承認を取り消しました' : '却下しました';
+        setMsg(out, 'ok', msg);
+        loadSweepCandidates();
+        if (window.Inbox && Inbox.load) Inbox.load();
+      }).catch(function (err) {
+        scBusy = false; setMsg(out, 'error', err.message); loadSweepCandidates();
+      });
+    };
+  });
+  box.querySelectorAll('[data-sc-batch]').forEach(function (b) {
+    b.onclick = function () {
+      if (scBusy) return;
+      var bid = b.dataset.batch, dec = b.dataset.scBatch;
+      var grp = (scData.batches || []).filter(function (x) { return x.batchId === bid; })[0];
+      if (!grp) return;
+      var ids = grp.candidates.filter(function (c) { return dec === 'reject' || c.kind !== 'ex'; }).map(function (c) { return c.id; });
+      if (!ids.length) return;
+      askConfirm(grp.label + ' の懸賞候補 ' + ids.length + '件をまとめて' + (dec === 'approve' ? '承認（実行待ちへ）' : '却下') + 'します。\n\nよいですか？',
+        dec === 'approve' ? 'まとめて承認' : 'まとめて却下', function () {
+          scBusy = true; renderSweepCandidates();
+          setMsg(out, 'muted', '送信中…');
+          api('sc_decide', { ids: ids, decision: dec }).then(function (r) {
+            scBusy = false;
+            if (!r || !r.ok) throw new Error((r && r.error) || '処理できませんでした');
+            setMsg(out, 'ok', grp.label + '：' + (r.updatedCount || 0) + '件を' + (dec === 'approve' ? '承認済み・実行待ちにしました' + (r.notify && r.notify.sent ? '（Discord「懸賞」へ通知しました）' : '') : '却下しました'));
+            loadSweepCandidates();
+            if (window.Inbox && Inbox.load) Inbox.load();
+          }).catch(function (err) {
+            scBusy = false; setMsg(out, 'error', err.message); loadSweepCandidates();
+          });
+        });
+    };
+  });
+}
 
 // 承認の結果（API が sweep_approvals.json から案件IDごとに一番新しい状態を返す）。もう一度承認した直後は、
 // Muse がレコードを書くまでのあいだも「応募待ち」に見せる（二重承認よけ。端末に30分だけ覚える）
@@ -1659,9 +1790,7 @@ function renderSweep(r) {
   swAp = r.approvals || {};
   var live = swCands.filter(function (c) { return c.kind !== 'ex'; });
   var ex = swCands.filter(function (c) { return c.kind === 'ex'; });
-  var cnt = document.getElementById('swCount');
-  cnt.textContent = live.length + '件';
-  cnt.classList.toggle('zero', live.length === 0);
+  updateSweepHeaderCount();
   document.getElementById('swSummary').textContent = r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）';
 
   function row(c, i) {
