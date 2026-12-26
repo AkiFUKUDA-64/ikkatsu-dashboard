@@ -151,7 +151,11 @@
     else html += '<ul class="wait-list">' + rows.map(function (r, k) {
       var go = r.kind !== 'action' || (window.Jump && Jump.canGo(r.a));
       var cls = 'wait-go' + (r.warn ? ' wait-warn' : '');
-      return go ? '<li><button type="button" class="' + cls + '" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button></li>' : '<li>' + e(r.label) + '</li>';
+      var mainBtn = go ? '<button type="button" class="' + cls + '" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button>' : e(r.label);
+      if (r.kind === 'tb' && r.key) {
+        return '<li><div class="wait-row">' + mainBtn + '<button type="button" class="wait-dismiss" data-dismiss="' + k + '" aria-label="既読にして消す">既読</button></div></li>';
+      }
+      return '<li>' + mainBtn + '</li>';
     }).join('') + '</ul>';
     var hid = inbox ? inbox.hidden : [];
     if (hid.length) {
@@ -176,6 +180,14 @@
         else if (r.kind === 'won' && window.Jump) Jump.go({ project: 'sweep_won', label: r.label });
         else if (r.kind === 'tb' && window.Jump) Jump.go({ project: 'textbook', jobId: r.jobId, subject: r.subject, label: r.label });
         else if (r.kind === 'ops' && window.Jump) Jump.go({ project: 'ops_ledger', label: r.label });
+      };
+    });
+    body.querySelectorAll('[data-dismiss]').forEach(function (b) {
+      b.onclick = function () {
+        var r = rows[+b.dataset.dismiss];
+        if (!r || !r.key || inflight[r.key]) return;
+        b.disabled = true;
+        dismissRow(r, b);
       };
     });
     body.querySelectorAll('[data-unmark]').forEach(function (b) {
@@ -327,6 +339,31 @@
     if (x.kind === 'report') Jump.go({ project: 'report', rpt: x.rpt, label: x.title });
     else if (x.kind === 'tb') Jump.go({ project: 'textbook', jobId: x.jobId, subject: x.subject, label: x.label });
     else Jump.go({ project: x.project, label: x.label });
+  }
+
+  /** ホーム一覧から直接「既読」にする（見た・見送りにしたものから戻せる） */
+  function dismissRow(r, btn) {
+    inflight[r.key] = true;
+    api('inbox_mark', { key: r.key, mark: 'seen', label: r.label }).then(function (res) {
+      delete inflight[r.key];
+      if (!res || !res.ok) throw new Error((res && res.error) || '記録できませんでした');
+      if (inbox) {
+        inbox.swipe = (inbox.swipe || []).filter(function (y) { return y.key !== r.key; });
+        if (r.kind === 'tb' && inbox.tbIssues) inbox.tbIssues = inbox.tbIssues.filter(function (y) { return y.key !== r.key; });
+        inbox.hidden = inbox.hidden || [];
+        if (!inbox.hidden.some(function (h) { return h.key === r.key; })) {
+          inbox.hidden.push({ key: r.key, kind: r.kind, label: r.label, mark: 'seen', at: '', project: 'textbook' });
+        }
+      }
+      if (window.App && App.note) App.note('既読にしました（下の「見た・見送りにしたもの」から戻せます）');
+      draw();
+    }).catch(function (err) {
+      delete inflight[r.key];
+      if (btn) btn.disabled = false;
+      if (err && err.auth) return;
+      inboxErr = '既読にできませんでした: ' + err.message;
+      draw();
+    });
   }
 
   /** 見た・見送り：すぐ記録（あとで戻せる） */

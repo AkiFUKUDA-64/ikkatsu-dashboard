@@ -711,6 +711,7 @@
     $('tbView').classList.add('hidden');
     document.body.style.overflow = '';
     st = null;
+    if (window.Inbox) Inbox.load();
   }
   function loadSubjects() {
     var sel = $('tbSubject'), cur = sel.value;
@@ -891,6 +892,7 @@
       patchMsg(list.length + 'ページ分の差し込みを受け付けました。数分のうちに書き起こして欠けを埋めます', 'ok');
       reloadAllJobs();
       loadSubjectStatus(sub);
+      if (window.Inbox) Inbox.load();
     }).catch(function (err) {
       patchBusy = false; renderPatchCard();
       if (!err.auth) patchMsg('差し込みを送れませんでした: ' + err.message, 'error');
@@ -1408,6 +1410,7 @@
       $('tbDoneText').textContent = st.subject + ' の動画から切り出した ' + list.length + 'ページを送りました。数分のうちに書き起こし・ページ順整理・欠け検出が始まります。進み具合は下と、勉強 > 予想問題作成 に出ます。';
       msg('');
       loadJobs('tbViewJobs');
+      if (window.Inbox) Inbox.load();
     }).catch(function (err) {
       if (st !== me) return;
       st.busy = '';
@@ -1592,6 +1595,7 @@
       if (r.n) keepThumb(x.jobId, r.n, sent);   // 撮り直した写真を、その番号の控えにする
       rowMsg(x.row, '撮り直しを送りました。数分のうちに書き起こします', 'ok');
       setTimeout(reloadAllJobs, 1500);
+      if (window.Inbox) Inbox.load();
     }).catch(function (err) {
       rowBusy(x.row, false);
       if (!err.auth) rowMsg(x.row, '送れませんでした: ' + err.message, 'error');
@@ -1644,6 +1648,7 @@
       if (!r || !r.ok) throw new Error(r && r.error || 'できませんでした');
       rowMsg(box, r.already ? 'もう' + r.stage + 'です' : done(r), 'ok');
       setTimeout(reloadAllJobs, 1500);
+      if (window.Inbox) Inbox.load();
     }).catch(function (err) {
       rowBusy(box, false);
       if (!err.auth) rowMsg(box, 'できませんでした: ' + err.message, 'error');
@@ -1668,6 +1673,7 @@
       if (!r.ok) throw new Error(r.error);
       rowMsg(row, 'もう一度読ませます。数分のうちに書き起こします', 'ok');
       setTimeout(reloadAllJobs, 1500);
+      if (window.Inbox) Inbox.load();
     }).catch(function (err) {
       rowBusy(row, false);
       if (!err.auth) rowMsg(row, 'できませんでした: ' + err.message, 'error');

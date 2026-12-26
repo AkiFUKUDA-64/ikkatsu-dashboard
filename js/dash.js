@@ -71,6 +71,7 @@ document.getElementById('back').onclick = function () {
   curGroup = null;
   document.getElementById('sub').classList.add('hidden');
   document.getElementById('home').classList.remove('hidden');
+  if (window.Inbox) Inbox.load();
 };
 
 // ---- あなた待ち ----

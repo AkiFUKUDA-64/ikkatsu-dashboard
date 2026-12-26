@@ -172,7 +172,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v70';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v71';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
@@ -425,6 +425,22 @@ async function launchChrome(url) {
     await ch.evalJs(`[...document.querySelectorAll('#waitBody .wait-go')].find(b => /懸賞に当選/.test(b.textContent)).click()`);
     await ch.waitFor('!document.getElementById("sweepTab").classList.contains("hidden") && document.getElementById("seSection").open && /偽当選懸賞/.test(document.getElementById("seList").textContent)');
     console.log('  ok  6: 懸賞当選時は「応募中」が自動で開いて確認できる');
+
+    // === 検証 8 (v71): 教科書失敗行の手動「既読」・戻す・対象ページ取り込みによる自動消去 ===
+    await ch.evalJs(`document.getElementById('menuHome').click();`);
+    await ch.waitFor('/教科書差し込み失敗/.test(document.getElementById("waitBody").textContent)');
+    // 一覧行の「既読」ボタンで手動消去 → 「見た・見送りにしたもの」に入り「戻す」で復活する
+    await ch.evalJs(`document.querySelector('#waitBody .wait-dismiss').click()`);
+    await ch.waitFor('!/教科書差し込み失敗/.test(document.querySelector("#waitBody .wait-list") ? document.querySelector("#waitBody .wait-list").textContent : "") && /見た・見送りにしたもの/.test(document.getElementById("waitBody").textContent)');
+    await ch.evalJs(`document.querySelector('#waitBody .ib-hidden summary').click(); document.querySelector('#waitBody [data-unmark^="tb:"]').click();`);
+    await ch.waitFor('/教科書差し込み失敗/.test(document.querySelector("#waitBody .wait-list").textContent)');
+    // 同じ p.15 が別差し込みで成功すると、古い失敗項目が自動で消える（見た一覧にも残らない）
+    geminiMode = 'ok';
+    M.call('tb_patch_pages', { subject: '偽電磁気', totalFrames: 1, pages: [{ seq: 1, pageNumber: '15', image: jpeg('OK15') }] });
+    assert.strictEqual(M.vm.runInContext('textbookRun()', M.ctx), 'idle 1');
+    await ch.evalJs(`document.getElementById('menuHome').click();`);
+    await ch.waitFor('!/教科書差し込み失敗/.test(document.getElementById("waitBody").textContent)');
+    console.log('  ok  8 (v71): 教科書失敗の手動「既読」・戻す＆対象ページ取り込み後の自動消去');
 
     assert.deepStrictEqual(ch.pageErrors, [], 'ページエラーゼロ: ' + ch.pageErrors.join('\n'));
     console.log('\ndashboard_cleanup_e2e_test 完了（全項目 OK）');
