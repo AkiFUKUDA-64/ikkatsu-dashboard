@@ -441,4 +441,72 @@ ok('全件正常（遅れ・止まり・ng・差分なし）なら空配列を�
   lgFile.content = keepLg; obs.content = keepObs; c.cacheDrop_(['ops_view']);
 });
 
+console.log('実績生成停止（ops_observed.json 停滞）の検知と1件集約');
+ok('ops_observed が古いときは個別異常・差分を出さず「実績生成の停止」1件だけに集約する', function () {
+  var obs = g.fileByName('ops_observed.json'), keepObs = obs.content;
+  var lgFile = g.fileByName('ops_ledger.json'), keepLg = lgFile.content;
+  var lg = fakeLedger();
+  lg.projects.push(proj('ops_observed', '実績定期生成（運用台帳）', '稼働', 'scheduled', { expected_interval_min: 15, observe: [{ type: 'file_updated', name: 'ops_observed.json' }] }));
+  lgFile.content = JSON.stringify(Object.assign({}, lg, { rev: 20, updated_at: iso(10 * MIN), updated_by: 'Muse' }));
+  // 10時間前で止まった ops_observed（全プロジェクトが古く見え、diffs と unknown_heartbeats もある状態）
+  obs.content = JSON.stringify({
+    schema_version: 1, generated_at: iso(600 * MIN), ledger_rev_seen: 20,
+    runs: {
+      lms: { last_run_at: iso(610 * MIN), source: 'state_last_run', ok: true, note: '' },
+      sweep: { last_run_at: iso(3 * 1440 * MIN), source: 'state_last_run', ok: true, note: '' },
+      meal: { last_run_at: iso(50 * 1440 * MIN), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(605 * MIN), source: 'heartbeat', ok: true, note: '' },
+      report: { last_run_at: iso(610 * MIN), source: 'state_last_run', ok: true, note: '' },
+      ops_observed: { last_run_at: iso(600 * MIN), source: 'self', ok: true, note: '' }
+    },
+    unknown_heartbeats: ['hb_old_job.txt'],
+    diffs: [{ key: 'stale_running:lms', type: '稼働なのに止まっている疑い', id: 'lms', first_seen: iso(300 * MIN), notified: false }]
+  });
+  c.cacheDrop_(['ops_view']);
+  var viewStale = c.olBuildView_();
+  var st = c.olObservedStatus_(viewStale, Date.now());
+  assert.strictEqual(st.present, true);
+  assert.strictEqual(st.stale, true);
+  assert.strictEqual(st.thresholdMin, 60, '15分 × late_factor(4) = 60分');
+  var ab = c.olAnomaliesForInbox_();
+  assert.strictEqual(ab.length, 1, '12件誤爆せず1件に集約: ' + JSON.stringify(ab));
+  assert.strictEqual(ab[0].id, '_observed_stale');
+  assert.strictEqual(ab[0].name, '実績生成の停止');
+  assert.strictEqual(ab[0].kind, 'observed_stale');
+  assert.ok(/最終作成/.test(ab[0].reason) && /保留/.test(ab[0].reason), ab[0].reason);
+
+  // generated_at が壊れている・空のときも生成停止として1件に集約
+  obs.content = JSON.stringify({ schema_version: 1, generated_at: '', ledger_rev_seen: 20, runs: {}, unknown_heartbeats: [], diffs: [] });
+  c.cacheDrop_(['ops_view']);
+  var abEmpty = c.olAnomaliesForInbox_();
+  assert.strictEqual(abEmpty.length, 1);
+  assert.strictEqual(abEmpty[0].id, '_observed_stale');
+
+  // 閾値以内（45分前）に戻れば通常判定へ復帰
+  obs.content = JSON.stringify({
+    schema_version: 1, generated_at: iso(45 * MIN), ledger_rev_seen: 20,
+    runs: {
+      lms: { last_run_at: iso(50 * MIN), source: 'state_last_run', ok: true, note: '' },
+      ops_observed: { last_run_at: iso(45 * MIN), source: 'self', ok: true, note: '' }
+    },
+    unknown_heartbeats: [], diffs: []
+  });
+  c.cacheDrop_(['ops_view']);
+  var abFresh = c.olAnomaliesForInbox_();
+  assert.ok(!abFresh.some(function (x) { return x.id === '_observed_stale'; }), JSON.stringify(abFresh));
+
+  lgFile.content = keepLg; obs.content = keepObs; c.cacheDrop_(['ops_view']);
+});
+
+ok('olReadHeartbeatsMap_ と olReadAiFileUpdated_ が実ファイルを読める', function () {
+  c.opsHeartbeat_('sweep', true);
+  c.opsHeartbeat_('broken_job', false, 'timeout');
+  var map = c.olReadHeartbeatsMap_();
+  assert.ok(map.sweep && map.sweep.ok === true && map.sweep.ms > 0, JSON.stringify(map));
+  assert.ok(map.broken_job && map.broken_job.ok === false && /timeout/.test(map.broken_job.note), JSON.stringify(map));
+  g.addFile('sweep_entries.json', '{"entries":[]}');
+  var sf = c.olReadAiFileUpdated_('sweep_entries.json');
+  assert.ok(sf && sf.ms > 0 && sf.ok === true, JSON.stringify(sf));
+});
+
 console.log('\n' + pass + ' 件 OK');

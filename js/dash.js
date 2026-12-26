@@ -176,14 +176,18 @@ function loadAutomations(force) {
       late.classList.toggle('zero', r.lateCount === 0);
       sum.textContent = r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）';
       var label = { late: '遅れ', ok: '正常', none: '−' };
+      var statusLabel = { error: 'エラー', wait: '本人待ち', paused: '停止中', unknown: '記録なし' };
       var cardHtml = function (i) {
         var last = i.lastRun ? (esc(i.ago) + '（' + esc(i.lastRun) + '）') : '記録なし';
+        var showStatus = i.status && i.status !== 'ok' && i.status !== i.judge;
+        var stText = statusLabel[i.status] || i.status;
+        if (i.status === 'error' && i.errorNote) stText += '（' + i.errorNote + '）';
         return '<section class="card auto ' + i.judge + '">' +
           '<div class="top"><span class="name">' + esc(i.name) + '</span>' +
-          '<span class="badge ' + i.judge + '">' + label[i.judge] + '</span></div>' +
+          '<span class="badge ' + i.judge + '">' + (i.status === 'error' ? 'エラー' : label[i.judge]) + '</span></div>' +
           '<div class="meta">担当: ' + esc(i.owner || '−') + '<br>最後に動いた: ' + last +
           (i.nextAction ? '<br>次の予定: ' + esc(i.nextAction) : '') +
-          (i.status && i.status !== 'ok' ? '<br><span class="warn">状態: ' + esc(i.status) + '</span>' : '') +
+          (showStatus ? '<br><span class="warn">状態: ' + esc(stText) + '</span>' : '') +
           '</div></section>';
       };
       var bad = (r.items || []).filter(function (i) { return i.judge === 'late' || (i.status && i.status !== 'ok'); });
@@ -640,7 +644,7 @@ function renderGradDev(r) {
       gdSec('今の進み具合', g.summary) + gdSec('次の目標', g.nextGoal) +
       (g.detailUrl ? '<a class="btn" href="' + esc(g.detailUrl) + '" target="_blank" rel="noopener">学習計画表を開く</a>' : '') +
       '<div class="gd-meta">担当: ' + esc(g.owner || '−') + (g.nextAction ? '<br>次回: ' + esc(g.nextAction.replace(/^次回[:：]\s*/, '')) : '') +
-      (g.status && g.status !== 'ok' ? '<br><span class="warn">状態: ' + esc(g.status) + '</span>' : '') + '</div></section>';
+      (g.status && g.status !== 'ok' && g.status !== g.judge ? '<br><span class="warn">状態: ' + esc(g.status) + '</span>' : '') + '</div></section>';
   }
   document.getElementById('gradBody').innerHTML = gh;
   // 勉強ルール・英語スコア（js/scores.js）はそれぞれのタブへ

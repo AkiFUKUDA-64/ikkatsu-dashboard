@@ -106,26 +106,30 @@ M.call('ai_tips_decide', { id: 'c1', d: 'adopt' });
 // 懸賞X投稿予定（1件）
 M.post({ action: 'sp_submit', skey: M.props.SWEEP_POST_KEY_MUSE, params: { text: 'テスト投稿予定です' } });
 
-// 運用台帳（最初は全件正常にセットアップ）
-function setLedgerState(abnormal) {
+// 運用台帳（最初は全件正常にセットアップ。mode: false=正常 / true=個別異常 / 'obs_stale'=ops_observed生成停止）
+function setLedgerState(mode) {
   const now = Date.now();
   const iso = (minAgo) => M.ctx.Utilities.formatDate(new Date(now - minAgo * 60000), 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ssXXX");
+  const abnormal = mode === true;
+  const obsStale = mode === 'obs_stale';
   const lg = {
-    schema_version: 1, rev: 5, updated_at: iso(60), updated_by: 'Muse',
+    schema_version: 1, rev: 7, updated_at: iso(60), updated_by: 'Antigravity',
     settings: { green_factor: 2, late_factor: 4, review_days: 30, notify: true, notify_channel: '課題' },
     projects: [
       { id: 'lms', name: '大学課題同期', status: '稼働', kind: 'scheduled', roles: { design: 'Gemini', build: 'Claude', run: 'GAS', decide: '本人' }, runner: 'GAS', trigger: '60m', expected_interval_min: 60, max_pending_min: null, observe: [{ type: 'state_last_run', key: 'lms' }], source_of_truth: [], unverified: [], reviewed_at: '2026-12-24', reviewed_by: '本人', retired_at: null, replaced_by: null, note: '' },
-      { id: 'textbook', name: '教科書読み取り', status: '稼働', kind: 'event', roles: { design: 'Claude', build: 'Claude', run: 'GAS', decide: '本人' }, runner: 'GAS', trigger: '5m', expected_interval_min: 5, max_pending_min: null, observe: [{ type: 'heartbeat', key: 'textbook' }], source_of_truth: [], unverified: [], reviewed_at: '2026-12-24', reviewed_by: '本人', retired_at: null, replaced_by: null, note: '' }
+      { id: 'textbook', name: '教科書読み取り', status: '稼働', kind: 'event', roles: { design: 'Claude', build: 'Claude', run: 'GAS', decide: '本人' }, runner: 'GAS', trigger: '5m', expected_interval_min: 5, max_pending_min: null, observe: [{ type: 'heartbeat', key: 'textbook' }], source_of_truth: [], unverified: [], reviewed_at: '2026-12-24', reviewed_by: '本人', retired_at: null, replaced_by: null, note: '' },
+      { id: 'ops_observed', name: '実績定期生成（運用台帳）', status: '稼働', kind: 'scheduled', roles: { design: 'Muse', build: 'Muse', run: 'VM', decide: '本人' }, runner: 'VM', trigger: '15m', expected_interval_min: 15, max_pending_min: null, observe: [{ type: 'file_updated', name: 'ops_observed.json' }], source_of_truth: [], unverified: [], reviewed_at: '2026-12-24', reviewed_by: '本人', retired_at: null, replaced_by: null, note: '' }
     ]
   };
   const obs = {
-    schema_version: 1, generated_at: iso(1), ledger_rev_seen: 5,
+    schema_version: 1, generated_at: iso(obsStale ? 600 : 1), ledger_rev_seen: 7,
     runs: {
-      lms: { last_run_at: iso(abnormal ? 300 : 15), source: 'state_last_run', ok: true, note: '' },
-      textbook: { last_run_at: iso(2), source: 'heartbeat', ok: !abnormal, note: abnormal ? 'timeout' : '' }
+      lms: { last_run_at: iso(obsStale ? 615 : (abnormal ? 300 : 15)), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(obsStale ? 605 : 2), source: 'heartbeat', ok: !abnormal, note: abnormal ? 'timeout' : '' },
+      ops_observed: { last_run_at: iso(obsStale ? 600 : 1), source: 'self', ok: true, note: '' }
     },
-    unknown_heartbeats: [],
-    diffs: abnormal ? [{ key: 'stopped:lms', type: '稼働なのに止まっている', id: 'lms', first_seen: iso(30), notified: false }] : []
+    unknown_heartbeats: obsStale ? ['hb_old.txt'] : [],
+    diffs: (abnormal || obsStale) ? [{ key: 'stopped:lms', type: '稼働なのに止まっている', id: 'lms', first_seen: iso(30), notified: false }] : []
   };
   const writeRoot = (name, obj) => {
     const it = M.root.getFilesByName(name);
@@ -172,7 +176,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v71';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v72';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
@@ -375,7 +379,7 @@ async function launchChrome(url) {
     })`);
     assert.strictEqual(ledgerNormal.directItems, 0, '7: 正常時は展開カード0件');
     assert.strictEqual(ledgerNormal.foldOpen, false, '7: 正常時は全項目が折りたたまれている');
-    assert.strictEqual(ledgerNormal.foldItems, 2);
+    assert.strictEqual(ledgerNormal.foldItems, 3);
     console.log('  ok  7: 運用台帳画面（正常時は最小表示＋全件折りたたみ）');
 
     // === 検証 5 (最終失敗) & 6 & 7 (異常時): 自動再試行上限到達＋運用台帳異常発生 → トップ集約＆ジャンプ ===
@@ -441,6 +445,70 @@ async function launchChrome(url) {
     await ch.evalJs(`document.getElementById('menuHome').click();`);
     await ch.waitFor('!/教科書差し込み失敗/.test(document.getElementById("waitBody").textContent)');
     console.log('  ok  8 (v71): 教科書失敗の手動「既読」・戻す＆対象ページ取り込み後の自動消去');
+
+    // === 検証 9 (v72): ops_observed.json が古いときは「実績生成の停止」1件に集約され、台帳画面で停止バナー表示 ===
+    setLedgerState('obs_stale');
+    await ch.evalJs(`document.getElementById('menuHome').click();`);
+    await ch.waitFor('/運用台帳の異常：実績生成の停止/.test(document.getElementById("waitBody").textContent)');
+    const staleHome = await ch.evalJs(`({
+      opsRows: [...document.querySelectorAll('#waitBody .wait-list li')].map(li => li.textContent.replace('›','').trim()).filter(t => /運用台帳/.test(t)),
+      badge: document.getElementById('menuLedgerBadge').textContent,
+      badgeHidden: document.getElementById('menuLedgerBadge').classList.contains('hidden')
+    })`);
+    assert.strictEqual(staleHome.opsRows.length, 1, '9: トップの運用台帳異常は1件に集約: ' + JSON.stringify(staleHome.opsRows));
+    assert.ok(/実績生成の停止/.test(staleHome.opsRows[0]), staleHome.opsRows[0]);
+    assert.strictEqual(staleHome.badgeHidden, false);
+    assert.strictEqual(staleHome.badge, '1', '9: メニューバッジも1件');
+    await ch.evalJs(`[...document.querySelectorAll('#waitBody .wait-go')].find(b => /実績生成の停止/.test(b.textContent)).click()`);
+    await ch.waitFor('!document.getElementById("ledgerPage").classList.contains("hidden") && !!document.getElementById("olObsStaleCard")');
+    const staleLedger = await ch.evalJs(`({
+      barText: document.getElementById('olObsStaleBar') ? document.getElementById('olObsStaleBar').textContent : '',
+      directItems: document.querySelectorAll('#olList > .ol-item').length,
+      foldOpen: document.getElementById('olNormalFold').open,
+      foldSum: document.querySelector('#olNormalFold summary').textContent,
+      extraHidden: document.getElementById('olExtra').classList.contains('hidden'),
+      summaryHasWarn: !!document.querySelector('#olSummary .ol-stale-txt'),
+      badge: document.getElementById('menuLedgerBadge').textContent
+    })`);
+    assert.ok(/実績生成が停止しています/.test(staleLedger.barText), staleLedger.barText);
+    assert.strictEqual(staleLedger.directItems, 1, '9: 展開カードは実績生成停止の1枚のみ');
+    assert.strictEqual(staleLedger.foldOpen, false, '9: 個別項目は判定保留として折りたたまれる');
+    assert.ok(/判定保留中の項目を表示（3件/.test(staleLedger.foldSum), staleLedger.foldSum);
+    assert.strictEqual(staleLedger.extraHidden, true, '9: 古い差分は赤表示せず隠す');
+    assert.strictEqual(staleLedger.summaryHasWarn, true, '9: サマリの実績作成時刻を警告表示');
+    assert.strictEqual(staleLedger.badge, '1');
+    console.log('  ok  9 (v72): ops_observed 停滞時の1件集約（トップ・バッジ・台帳画面）');
+
+    // === 検証 10 (v72): 自動化画面の heartbeat/実態ファイル連動と status 連動 ===
+    // sw_entry は上記検証6で呼ばれているため hb_sweep.txt が既に作られているはず
+    M.vm.runInContext("opsHeartbeat_('ai_tips', true); cacheDrop_(['ops_hbs', 'auto_fg_morning', 'auto_sweep_entries']);", M.ctx);
+    M.root.createFile('focus_guard_morning_status.json', JSON.stringify({ status: 'done' }), 'application/json');
+    mockState.projects = [
+      { id: 'sweep', name: '懸賞運用', owner: 'Muse/スクリプト', last_run: '2026-12-16T07:34:08', stale_after_min: 1560, status: 'ok', category: 'life' },
+      { id: 'ai_tips', name: 'AI活用カード収集', owner: 'VM', last_run: '2026-12-16T22:30:26.602Z', stale_after_min: 1560, status: 'ok', category: 'life' },
+      { id: 'focus_morning', name: '朝の編成と保険', owner: 'VM/GAS', last_run: '2026-12-16T20:51:20.167Z', stale_after_min: 1560, status: 'ok', category: 'life' },
+      { id: 'old_late', name: '本当に遅れている項目', owner: 'GAS', last_run: '2026-12-16T00:00:00', stale_after_min: 60, status: 'ok', category: 'life' },
+      { id: 'routing', name: '振り分け（#058）', owner: 'Claude Code', last_run: '', stale_after_min: 0, status: 'retired', category: 'life' }
+    ];
+    const autoRes = M.call('automations', {});
+    const byAuto = {};
+    autoRes.items.forEach((x) => { byAuto[x.id] = x; });
+    assert.strictEqual(byAuto.sweep.judge, 'ok', '10: sweep は hb_sweep / sweep_entries 連動で正常: ' + JSON.stringify(byAuto.sweep));
+    assert.strictEqual(byAuto.sweep.status, 'ok');
+    assert.strictEqual(byAuto.ai_tips.judge, 'ok', '10: ai_tips は hb_ai_tips 連動で正常');
+    assert.strictEqual(byAuto.focus_morning.judge, 'ok', '10: focus_morning は実ファイル更新時刻連動で正常');
+    assert.strictEqual(byAuto.old_late.judge, 'late', '10: 遅れている項目は judge=late');
+    assert.strictEqual(byAuto.old_late.status, 'late', '10: status も判定連動で late（ok固定にならない）');
+    assert.strictEqual(byAuto.routing, undefined, '10: 退役した routing は自動化一覧に出ない');
+    await ch.evalJs(`document.querySelector('#menu button[data-page="自動化"][data-tab="list"]').click(); document.getElementById('autoReload').click();`);
+    await ch.waitFor('/本当に遅れている項目/.test(document.getElementById("autoList").textContent)');
+    const autoDom = await ch.evalJs(`({
+      lateBadge: document.getElementById('autoLate').textContent,
+      html: document.getElementById('autoList').textContent
+    })`);
+    assert.strictEqual(autoDom.lateBadge, '遅れ 1件', autoDom.lateBadge);
+    assert.ok(!/状態: late/.test(autoDom.html), '10: 遅れバッジと重複する生の「状態: late」は出さない');
+    console.log('  ok  10 (v72): 自動化画面の heartbeat 連動・status 判定連動・退役除外');
 
     assert.deepStrictEqual(ch.pageErrors, [], 'ページエラーゼロ: ' + ch.pageErrors.join('\n'));
     console.log('\ndashboard_cleanup_e2e_test 完了（全項目 OK）');

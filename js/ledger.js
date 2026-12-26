@@ -9,11 +9,13 @@
   var SRC_LABEL = { state_last_run: 'state', file_updated: 'ファイル更新', heartbeat: '動いた記録', state_direct: 'state' };
   var KIND_LABEL = { scheduled: '定期', event: '頼まれたら', manual: '道具・開発' };
   var DEFAULTS = { green_factor: 2, late_factor: 4, review_days: 30 };
+  var OBSERVED_STALE_MIN = 60;
   // 札の種類（cls は色）。order は並べる順（気にすべきものを上に）
   var TAG = {
     stale: { label: '止まっている疑い', cls: 'ol-red', order: 0 },
     late: { label: '遅れ', cls: 'ol-yellow', order: 1 },
     none: { label: '記録なし', cls: 'ol-gray', order: 2 },
+    hold: { label: '判定保留', cls: 'ol-gray', order: 4 },
     ok: { label: '動いている', cls: 'ol-green', order: 5 },
     waiting: { label: '待機中', cls: 'ol-neutral', order: 6 },
     nointerval: { label: '間隔未設定', cls: 'ol-gray', order: 3 },
@@ -140,16 +142,90 @@
     return !!(j && (j.fresh === 'stale' || j.fresh === 'late' || j.fresh === 'none' || j.ng));
   }
 
+  /** ops_observed.json の鮮度を確認（API 運用台帳.js の olObservedStatus_ と同じ基準） */
+  function observedStatus(v, now) {
+    var obs = v && v.observed;
+    if (!obs) return { present: false, stale: false, ageMin: null, thresholdMin: OBSERVED_STALE_MIN, generatedAt: null, reason: '' };
+    var s = v.settings || {};
+    var lateFactor = Number(s.late_factor) || DEFAULTS.late_factor;
+    var threshold = OBSERVED_STALE_MIN;
+    var obsItem = (v.items || []).filter(function (it) { return it && it.project && it.project.id === 'ops_observed'; })[0];
+    if (obsItem && Number(obsItem.project.expected_interval_min) > 0) {
+      threshold = Math.max(30, Math.round(Number(obsItem.project.expected_interval_min) * lateFactor));
+    }
+    var g = parseTime(obs.generated_at);
+    if (g == null) {
+      return { present: true, stale: true, ageMin: null, thresholdMin: threshold, generatedAt: null,
+               reason: '実績の作成時刻が不明・個別判定を保留' };
+    }
+    var ageMin = Math.max(0, Math.floor((now - g) / 60000));
+    var stale = ageMin > threshold;
+    return {
+      present: true,
+      stale: stale,
+      ageMin: ageMin,
+      thresholdMin: threshold,
+      generatedAt: g,
+      reason: stale ? ('最終作成 ' + agoText(now - g) + '・個別判定を保留') : ''
+    };
+  }
+
   function render() {
     var v = view, now = Date.now(), box = $('olList');
     var errs = v.errors || {};
     if (!v.ledger) {
       box.innerHTML = '<div class="error">' + esc(errs.ledger || '台帳がありません') + '</div>';
       $('olHead').innerHTML = ''; $('olExtra').innerHTML = ''; $('olExtra').classList.add('hidden');
-      summary(v);
+      summary(v, null);
       return;
     }
+    var obsSt = observedStatus(v, now);
     var rows = (v.items || []).map(function (it, i) { return { it: it, j: judge(it, v.settings, now), i: i }; });
+    var unv = rows.filter(function (r) { return r.j.unverified; }).length;
+    var lastReview = rows.map(function (r) { return r.it.project.reviewed_at || ''; }).sort().pop() || '';
+    var mb = $('menuLedgerBadge');
+
+    // 実績生成そのものが止まっているときは、個別異常を誤爆させず「実績生成の停止」1件に集約する
+    if (obsSt.stale) {
+      if (mb) { mb.textContent = '1'; mb.classList.remove('hidden'); }
+      var ageLabel = obsSt.generatedAt != null ? agoText(now - obsSt.generatedAt) : '時刻不明';
+      var headStale = '<div class="ol-badbar ol-stalebar" id="olObsStaleBar">実績生成が停止しています（最終作成 ' + esc(ageLabel) + '・目安 ' + esc(obsSt.thresholdMin) + '分超）' +
+        '<div class="ol-stalesub">判定材料（ops_observed.json）が古いため、個別項目の異常・差分判定を保留し 1件 に集約しています。</div></div>';
+      headStale += '<div class="ol-stats"><span>台帳の最終確認日 <b>' + esc(lastReview || 'まだ') + '</b></span>' +
+        '<span>未確認 <b>' + unv + '件</b></span></div>';
+      headStale += '<div class="ol-counts"><span class="ol-pair"><span class="badge ol-red">実績生成停止</span><span class="ol-cnt">1</span></span>' +
+        '<span class="ol-pair"><span class="badge ol-gray">判定保留</span><span class="ol-cnt">' + rows.length + '</span></span></div>';
+      $('olHead').innerHTML = headStale;
+
+      var genRaw = String((v.observed && v.observed.generated_at) || '').replace('T', ' ').slice(0, 16);
+      var whenTxt = obsSt.generatedAt != null ? (esc(ageLabel) + (genRaw ? '（' + esc(genRaw) + '）' : '')) : '作成時刻なし';
+      var staleCard = '<div class="ol-item ol-stale-card" id="olObsStaleCard">' +
+        '<div class="ol-top"><span class="ol-name">実績生成の停止（ops_observed.json）</span>' +
+        '<span class="ol-tags"><span class="badge ol-red">生成停止</span></span></div>' +
+        '<div class="ol-meta">最終作成：' + whenTxt + '・許容目安：' + esc(obsSt.thresholdMin) + '分</div>' +
+        '<div class="ol-note">実績ファイルの更新が止まっているため、各プロジェクトの「止まっている疑い」「遅れ」「食い違い」は誤検知防止のため保留しています。VMタイマー（muse-ops-observed）の実行状態を確認してください。</div>' +
+        '</div>';
+      var holdRows = rows.map(function (r) {
+        var p = r.it.project, jh = Object.assign({}, r.j);
+        if (p.id !== 'ops_observed' && p.status === '稼働' && p.kind !== 'manual') {
+          jh.fresh = 'hold';
+          jh.ng = false;
+          jh.pendingLate = false;
+        }
+        return { it: r.it, j: jh };
+      });
+      var staleHtml = staleCard;
+      if (holdRows.length) {
+        staleHtml += '<details class="card gfold ol-fold" id="olNormalFold"><summary class="gfold-sum"><span>判定保留中の項目を表示（' + holdRows.length + '件・参考）</span></summary><div class="gfold-body">' +
+          holdRows.map(function (r) { return itemHtml(r.it, r.j, now, v.ledger.rev); }).join('') + '</div></details>';
+      }
+      box.innerHTML = staleHtml;
+      box.querySelectorAll('.ol-ack').forEach(function (b) { b.onclick = function () { ack(b.dataset.id, Number(b.dataset.rev), b); }; });
+      $('olExtra').innerHTML = ''; $('olExtra').classList.add('hidden');
+      summary(v, obsSt);
+      return;
+    }
+
     rows.sort(function (a, b) {
       var oa = a.j.fresh ? TAG[a.j.fresh].order : 4, ob = b.j.fresh ? TAG[b.j.fresh].order : 4;
       return oa - ob || a.i - b.i;
@@ -160,12 +236,9 @@
     var hasErr = !!errs.state || (!!errs.observed && !/まだありません/.test(errs.observed));
     var abCount = badRows.length + ((v.diffs || []).length ? 1 : 0) + ((v.not_in_ledger || []).length ? 1 : 0) + (hasErr ? 1 : 0);
     var hasAnomaly = abCount > 0;
-    var mb = $('menuLedgerBadge');
     if (mb) { mb.textContent = hasAnomaly ? String(abCount) : ''; mb.classList.toggle('hidden', !hasAnomaly); }
 
     // 上：異常の有無・最終確認日・未確認の数・札ごとの数
-    var unv = rows.filter(function (r) { return r.j.unverified; }).length;
-    var lastReview = rows.map(function (r) { return r.it.project.reviewed_at || ''; }).sort().pop() || '';
     var counts = {};
     rows.forEach(function (r) { if (r.j.fresh) counts[r.j.fresh] = (counts[r.j.fresh] || 0) + 1; });
     var head = hasAnomaly
@@ -213,10 +286,10 @@
     }
     $('olExtra').innerHTML = ex;
     $('olExtra').classList.toggle('hidden', !ex);
-    summary(v);
+    summary(v, obsSt);
   }
 
-  function summary(v) {
+  function summary(v, obsSt) {
     var now = Date.now(), parts = [], e = v.errors || {};
     if (v.ledger) {
       var u = parseTime(v.ledger.updated_at);
@@ -224,13 +297,18 @@
     }
     if (v.observed) {
       var g = parseTime(v.observed.generated_at);
-      parts.push('実績の作成 ' + (g != null ? agoText(now - g) : '時刻なし') +
-        (v.ledger && v.observed.ledger_rev_seen != null && v.observed.ledger_rev_seen !== v.ledger.rev ? '（台帳 rev ' + esc(v.observed.ledger_rev_seen) + ' を見たもの）' : ''));
+      var obsLine = '実績の作成 ' + (g != null ? agoText(now - g) : '時刻なし') +
+        (obsSt && obsSt.stale ? '（生成停止・' + esc(obsSt.thresholdMin) + '分超）' : '') +
+        (v.ledger && v.observed.ledger_rev_seen != null && v.observed.ledger_rev_seen !== v.ledger.rev ? '（台帳 rev ' + esc(v.observed.ledger_rev_seen) + ' を見たもの）' : '');
+      parts.push(obsSt && obsSt.stale ? '<span class="ol-stale-txt">' + obsLine + '</span>' : obsLine);
     }
     var s = v.settings || DEFAULTS;
     parts.push('緑は間隔×' + esc(s.green_factor) + '以内・赤は×' + esc(s.late_factor) + '超・確認は' + esc(s.review_days) + '日ごと');
     $('olSummary').innerHTML = parts.join('<br>');
     var notes = ['observed', 'state'].filter(function (k) { return e[k]; }).map(function (k) { return esc(e[k]); });
+    if (obsSt && obsSt.stale && ((v.diffs || []).length || (v.not_in_ledger || []).length)) {
+      notes.push('※古い実績内の差分（食い違い ' + (v.diffs || []).length + '件・台帳にない ' + (v.not_in_ledger || []).length + '件）は実績更新まで判定を保留しています');
+    }
     $('olNote').innerHTML = notes.join('<br>');
   }
 
@@ -273,5 +351,5 @@
     $('olReload').onclick = function () { load(true); };
   });
 
-  window.Ledger = { open: function () { load(false); }, _judge: judge, _isAbnormal: isAbnormal, _parse: parseTime, _ago: agoText, TAG: TAG };
+  window.Ledger = { open: function () { load(false); }, _judge: judge, _isAbnormal: isAbnormal, _observedStatus: observedStatus, _parse: parseTime, _ago: agoText, TAG: TAG };
 })();

@@ -263,6 +263,9 @@ details.gfold > summary.gfold-sum > span:first-child { display: flex; align-item
 .ol-fold .ol-item { box-shadow: none; border: 1px solid #eee; }
 .ol-okbar { background: #e8f5ec; color: #1d5e31; border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
 .ol-badbar { background: #fde8e8; color: #b3261e; border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.ol-stalebar .ol-stalesub { font-size: 13px; font-weight: 400; margin-top: 4px; line-height: 1.5; color: #7a1c17; }
+.ol-stale-card { border-left: 4px solid #d70015; background: #fff9f9; }
+.ol-stale-txt { color: #b3261e; font-weight: 600; }
 .tb-retry-cnt { color: #a05a00; font-weight: 600; }
 .tb-retry-wait { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #fff8eb; border-left: 3px solid #e08a00; font-size: 13px; line-height: 1.5; }
 .ib-tag.ib-tb { background: #fde8e8; color: #b3261e; }

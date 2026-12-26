@@ -12,6 +12,7 @@ function makeGas() {
     var id = newId(), f = {
       id: id, name: name, parent: parent || null, trashed: false,
       getId: function () { return id; }, isTrashed: function () { return f.trashed; },
+      getFiles: function () { return iter(Object.keys(files).map(function (k) { return files[k]; }).filter(function (x) { return x.parent === id; })); },
       getFilesByName: function (n) { return iter(Object.keys(files).map(function (k) { return files[k]; }).filter(function (x) { return x.parent === id && x.name === n; })); },
       getFoldersByName: function (n) { return iter(Object.keys(folders).map(function (k) { return folders[k]; }).filter(function (x) { return x.parent === id && x.name === n; })); },
       createFile: function (n, content) { return mkFile(n, content, id); },
