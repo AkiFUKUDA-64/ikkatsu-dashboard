@@ -467,13 +467,28 @@ ok('ops_observed が古いときは個別異常・差分を出さず「実績生
   var st = c.olObservedStatus_(viewStale, Date.now());
   assert.strictEqual(st.present, true);
   assert.strictEqual(st.stale, true);
-  assert.strictEqual(st.thresholdMin, 60, '15分 × late_factor(4) = 60分');
+  assert.strictEqual(st.thresholdMin, 30, '15分 × green_factor(2) = 30分');
   var ab = c.olAnomaliesForInbox_();
   assert.strictEqual(ab.length, 1, '12件誤爆せず1件に集約: ' + JSON.stringify(ab));
   assert.strictEqual(ab[0].id, '_observed_stale');
   assert.strictEqual(ab[0].name, '実績生成の停止');
   assert.strictEqual(ab[0].kind, 'observed_stale');
   assert.ok(/最終作成/.test(ab[0].reason) && /保留/.test(ab[0].reason), ab[0].reason);
+
+  // 54分前（15分間隔の項目が連鎖誤爆し始める時間帯）でも確実に1件集約する
+  obs.content = JSON.stringify({
+    schema_version: 1, generated_at: iso(54 * MIN), ledger_rev_seen: 20,
+    runs: {
+      lms: { last_run_at: iso(65 * MIN), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(55 * MIN), source: 'heartbeat', ok: true, note: '' },
+      ops_observed: { last_run_at: iso(54 * MIN), source: 'self', ok: true, note: '' }
+    },
+    unknown_heartbeats: [], diffs: []
+  });
+  c.cacheDrop_(['ops_view']);
+  var ab54 = c.olAnomaliesForInbox_();
+  assert.strictEqual(ab54.length, 1);
+  assert.strictEqual(ab54[0].id, '_observed_stale');
 
   // generated_at が壊れている・空のときも生成停止として1件に集約
   obs.content = JSON.stringify({ schema_version: 1, generated_at: '', ledger_rev_seen: 20, runs: {}, unknown_heartbeats: [], diffs: [] });
@@ -482,18 +497,20 @@ ok('ops_observed が古いときは個別異常・差分を出さず「実績生
   assert.strictEqual(abEmpty.length, 1);
   assert.strictEqual(abEmpty[0].id, '_observed_stale');
 
-  // 閾値以内（45分前）に戻れば通常判定へ復帰
+  // 閾値以内（14分前）なら通常判定へ復帰し、生成時刻基準なので5分間隔のtextbookも誤爆しない
   obs.content = JSON.stringify({
-    schema_version: 1, generated_at: iso(45 * MIN), ledger_rev_seen: 20,
+    schema_version: 1, generated_at: iso(14 * MIN), ledger_rev_seen: 20,
     runs: {
-      lms: { last_run_at: iso(50 * MIN), source: 'state_last_run', ok: true, note: '' },
-      ops_observed: { last_run_at: iso(45 * MIN), source: 'self', ok: true, note: '' }
+      lms: { last_run_at: iso(20 * MIN), source: 'state_last_run', ok: true, note: '' },
+      textbook: { last_run_at: iso(16 * MIN), source: 'heartbeat', ok: true, note: '' },
+      ops_observed: { last_run_at: iso(14 * MIN), source: 'self', ok: true, note: '' }
     },
     unknown_heartbeats: [], diffs: []
   });
   c.cacheDrop_(['ops_view']);
   var abFresh = c.olAnomaliesForInbox_();
   assert.ok(!abFresh.some(function (x) { return x.id === '_observed_stale'; }), JSON.stringify(abFresh));
+  assert.ok(!abFresh.some(function (x) { return x.id === 'textbook'; }), '正常15分周期内でtextbookが誤爆しない: ' + JSON.stringify(abFresh));
 
   lgFile.content = keepLg; obs.content = keepObs; c.cacheDrop_(['ops_view']);
 });

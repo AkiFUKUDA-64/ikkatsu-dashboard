@@ -9,7 +9,7 @@
   var SRC_LABEL = { state_last_run: 'state', file_updated: 'ファイル更新', heartbeat: '動いた記録', state_direct: 'state' };
   var KIND_LABEL = { scheduled: '定期', event: '頼まれたら', manual: '道具・開発' };
   var DEFAULTS = { green_factor: 2, late_factor: 4, review_days: 30 };
-  var OBSERVED_STALE_MIN = 60;
+  var OBSERVED_STALE_MIN = 30;
   // 札の種類（cls は色）。order は並べる順（気にすべきものを上に）
   var TAG = {
     stale: { label: '止まっている疑い', cls: 'ol-red', order: 0 },
@@ -72,18 +72,20 @@
    * 1件の札を決める（頼む文 第4章）。戻り値:
    * { fresh: TAG のキー or null（manual は色なし）, last: {t, src} or null, unverified: bool, ng: bool, pendingLate: bool, used: ms or null }
    */
-  function judge(item, settings, now) {
+  function judge(item, settings, now, obsGenMs) {
     var p = item.project, s = {}, o = item.observed || {};
     Object.keys(DEFAULTS).forEach(function (k) { s[k] = Number(settings && settings[k]) || DEFAULTS[k]; });
     var last = lastRun(item), interval = Number(p.expected_interval_min) || 0, fresh = null, pendingLate = false;
+    var fromObs = p.id !== 'ops_observed' && o && parseTime(o.last_run_at) != null && obsGenMs != null;
+    var refNow = fromObs ? Math.max(obsGenMs, last ? last.t : 0) : now;
     if (p.status === '廃止') fresh = 'retired';
     else if (p.status === '計画') fresh = 'planned';
     else if (p.status === '停止') fresh = 'stopped';
     else if (p.status !== '稼働') fresh = 'none';
-    else if (p.kind === 'scheduled') fresh = byInterval(last, interval, s, now);
+    else if (p.kind === 'scheduled') fresh = byInterval(last, interval, s, refNow);
     else if (p.kind === 'event') {
       // 見張りが動いているか（scheduled と同じ判定）。動いていれば、頼まれた仕事が max_pending_min を超えていないかを見る
-      var w = interval ? byInterval(last, interval, s, now) : (last ? 'ok' : 'none');
+      var w = interval ? byInterval(last, interval, s, refNow) : (last ? 'ok' : 'none');
       var maxPend = Number(p.max_pending_min) || 0, since = parseTime(o.pending_since);
       if (maxPend && since != null && (now - since) / 60000 > maxPend) pendingLate = true;
       if (w === 'ok' || w === 'nointerval') fresh = pendingLate ? 'late' : 'waiting';   // 頼まれていないときは緑にしない
@@ -147,11 +149,11 @@
     var obs = v && v.observed;
     if (!obs) return { present: false, stale: false, ageMin: null, thresholdMin: OBSERVED_STALE_MIN, generatedAt: null, reason: '' };
     var s = v.settings || {};
-    var lateFactor = Number(s.late_factor) || DEFAULTS.late_factor;
+    var greenFactor = Number(s.green_factor) || DEFAULTS.green_factor;
     var threshold = OBSERVED_STALE_MIN;
     var obsItem = (v.items || []).filter(function (it) { return it && it.project && it.project.id === 'ops_observed'; })[0];
     if (obsItem && Number(obsItem.project.expected_interval_min) > 0) {
-      threshold = Math.max(30, Math.round(Number(obsItem.project.expected_interval_min) * lateFactor));
+      threshold = Math.max(30, Math.round(Number(obsItem.project.expected_interval_min) * greenFactor));
     }
     var g = parseTime(obs.generated_at);
     if (g == null) {
@@ -180,7 +182,7 @@
       return;
     }
     var obsSt = observedStatus(v, now);
-    var rows = (v.items || []).map(function (it, i) { return { it: it, j: judge(it, v.settings, now), i: i }; });
+    var rows = (v.items || []).map(function (it, i) { return { it: it, j: judge(it, v.settings, now, obsSt.generatedAt), i: i }; });
     var unv = rows.filter(function (r) { return r.j.unverified; }).length;
     var lastReview = rows.map(function (r) { return r.it.project.reviewed_at || ''; }).sort().pop() || '';
     var mb = $('menuLedgerBadge');
