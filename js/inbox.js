@@ -18,6 +18,9 @@
   var postEdits = {};      // postId → 編集中の文面
   var sweepSel = {};       // batchId → { c:<id>: true, p:<id>: true }
   var sweepBusy = false;
+  var briefOpen = null;    // 段階1カードパネルの開閉（ユーザー操作後に保持）
+  var BC_DONE_LIMIT = 5;
+  var BC_WORK_STATE = { received: '受付済み', checked: '確認済み', proposed: '提案済み', confirmed: '確定済み', queued: '実行待ち', running: '実行中', submitted: '照合待ち' };
   var deck = [];           // スワイプの山（先頭が今のカード）
   var pending = [];        // 10秒待ちの送信 {item, label, timer, until, run}
   var inflight = {};
@@ -79,6 +82,196 @@
     if (!b) return;
     b.textContent = n > 0 ? String(n) : '';
     b.classList.toggle('hidden', !(n > 0));
+  }
+
+  // ---------- 段階1カード（議題#064 A5・表示のみ） ----------
+  function bcFmtHm(iso) {
+    var s = String(iso || '');
+    var m = s.match(/T(\d{2}:\d{2})/);
+    if (m && /\+09:00$/.test(s)) return m[1];
+    var ms = Date.parse(s);
+    if (isNaN(ms)) return '';
+    var d = new Date(ms + 9 * 3600000);
+    return ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2);
+  }
+
+  function bcFmtDt(iso) {
+    var ms = Date.parse(String(iso || ''));
+    if (isNaN(ms)) return '';
+    var d = new Date(ms + 9 * 3600000);
+    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' +
+      ('0' + d.getUTCHours()).slice(-2) + ':' + ('0' + d.getUTCMinutes()).slice(-2);
+  }
+
+  function bcIsExpiredWaiting(c, apCard, nowMs) {
+    if (!c || c.group !== 'waiting') return false;
+    var expStr = c.approval_expires_at || (apCard && apCard.expires_at) || '';
+    var aMs = expStr ? Date.parse(String(expStr)) : NaN;
+    var dMs = c.deadline ? Date.parse(String(c.deadline)) : NaN;
+    if (!isNaN(aMs) && aMs < nowMs) return true;
+    if (!isNaN(dMs) && dMs < nowMs) return true;
+    return false;
+  }
+
+  function bcWaitCount() {
+    var bc = inbox && inbox.briefCards;
+    if (!bc || bc.available !== true || !Array.isArray(bc.cards)) return 0;
+    return bc.cards.filter(function (c) { return c && c.group === 'waiting'; }).length;
+  }
+
+  function bcStatusInfo(c, apCard) {
+    if (c.group === 'waiting') {
+      if (c.next === 'confirm') return { label: '確定待ち', cls: 'bc-st-wait' };
+      if (c.next === 'approve') {
+        var hm = bcFmtHm(c.approval_expires_at || (apCard && apCard.expires_at));
+        return { label: hm ? '承認待ち（期限 ' + hm + '）' : '承認待ち', cls: 'bc-st-appr' };
+      }
+      if (c.next === 'send') return { label: '貼り付け待ち', cls: 'bc-st-wait' };
+      if (c.next === 'paste_result') return { label: '結果の貼り付け待ち', cls: 'bc-st-wait' };
+      if (c.next === 'check_stopped') return { label: '停止中・確認が必要', cls: 'bc-st-stop' };
+      return { label: '本人待ち', cls: 'bc-st-wait' };
+    }
+    if (c.group === 'working') {
+      return { label: BC_WORK_STATE[c.state] || ('処理中（' + (c.state || '') + '）'), cls: 'bc-st-work' };
+    }
+    if (c.state === 'verified') return { label: '合格', cls: 'bc-st-ok' };
+    if (c.state === 'reported') return { label: '報告済み', cls: 'bc-st-ok' };
+    if (c.state === 'failed') return { label: '失敗', cls: 'bc-st-fail' };
+    if (c.state === 'expired') return { label: '期限切れ', cls: 'bc-st-exp' };
+    return { label: c.state || '終わり', cls: 'bc-st-done' };
+  }
+
+  function bcCardHtml(c, apMap, nowMs) {
+    var apCard = apMap[c.brief_id] || null;
+    var st = bcStatusInfo(c, apCard);
+    var expiredWait = bcIsExpiredWaiting(c, apCard, nowMs);
+    var meta = [];
+    if (c.window) meta.push('貼り付け先: ' + c.window);
+    if (c.tier) meta.push('段階 ' + c.tier);
+    if (c.next === 'approve' && apCard && apCard.no_send_no_purchase === true) meta.push('送信・購入なし');
+    var dl = bcFmtDt(c.deadline);
+    if (dl) meta.push('締切 ' + dl);
+    var vf = bcFmtDt(c.verified_at);
+    if (vf && c.group === 'done') meta.push('照合 ' + vf);
+
+    var h = '<div class="bc-card bc-g-' + e(c.group || '') + (c.next === 'approve' ? ' bc-approve' : '') + (expiredWait ? ' bc-expired-wait' : '') + '" data-brief="' + e(c.brief_id) + '" data-state="' + e(c.state) + '" data-group="' + e(c.group) + '">' +
+      '<div class="bc-top">' +
+        '<span class="bc-st ' + e(st.cls) + '">' + e(st.label) + '</span>' +
+        (expiredWait ? '<span class="bc-st bc-st-exp">期限切れ（反映待ち）</span>' : '') +
+        (c.kind_label ? '<span class="bc-kind">' + e(c.kind_label) + '</span>' : '') +
+        (c.tainted === true ? '<span class="bc-tainted">外部Web由来</span>' : '') +
+        '<span class="bc-id muted">' + e(c.brief_id) + '</span>' +
+      '</div>';
+    if (c.one_line_task) h += '<div class="bc-task">' + e(c.one_line_task) + '</div>';
+    if (c.next === 'approve') h += '<div class="bc-readonly-note">ここでは承認できません（表示のみ）</div>';
+    if (c.state === 'failed' && c.fail_reason) h += '<div class="bc-fail">失敗（' + e(c.fail_reason) + '）</div>';
+    if (meta.length) h += '<div class="bc-meta muted">' + e(meta.join(' ・ ')) + '</div>';
+    if (c.artifact) h += '<div class="bc-art muted">置き場所: ' + e(c.artifact) + '</div>';
+    return h + '</div>';
+  }
+
+  function briefPanelHtml() {
+    var bc = inbox && inbox.briefCards;
+    if (!bc || typeof bc !== 'object') return '';
+    if (bc.available !== true) {
+      var code = String(bc.code || '');
+      var msg, badge, panelCls = 'bc-panel', bannerCls = 'bc-banner bc-err';
+      if (code === 'NO_FILE') {
+        msg = '段階1カードはまだありません';
+        badge = '<span class="bc-cnt">未作成</span>';
+        bannerCls = 'bc-banner bc-muted';
+      } else if (code === 'EMPTY' || code === 'BAD_JSON') {
+        msg = '読み取り中です。少し待って更新してください';
+        badge = '<span class="bc-cnt">読み取り中</span>';
+        bannerCls = 'bc-banner bc-info';
+      } else {
+        msg = '段階1カードを表示できません（' + (code || 'UNKNOWN') + '）';
+        badge = '<span class="bc-cnt bc-err">表示不可</span>';
+        panelCls = 'bc-panel bc-panel-err';
+      }
+      var isOpenErr = briefOpen !== null ? briefOpen : true;
+      return '<details class="' + panelCls + '" id="ibBriefPanel" data-bc-code="' + e(code) + '"' + (isOpenErr ? ' open' : '') + '>' +
+        '<summary class="bc-head"><span class="bc-title-wrap"><span>段階1カード</span><span class="bc-ro">表示のみ</span></span><span class="bc-summary">' + badge + '</span></summary>' +
+        '<div class="bc-body"><div class="' + bannerCls + '" id="ibBriefMsg">' + e(msg) + '</div></div></details>';
+    }
+
+    var cards = Array.isArray(bc.cards) ? bc.cards.filter(Boolean) : [];
+    var total = Number(bc.total);
+    if (isNaN(total)) total = cards.length + (Number(bc.omitted) || 0);
+    if (total === 0) return '';
+
+    var nowMs = Date.now();
+    var isStale = bc.stale === true || bc.code === 'STALE';
+    var apMap = {};
+    (Array.isArray(bc.approvalCards) ? bc.approvalCards : []).forEach(function (a) {
+      if (a && a.brief_id) apMap[a.brief_id] = a;
+    });
+
+    var appr = [], waitOther = [], working = [], done = [];
+    cards.forEach(function (c) {
+      if (c.group === 'waiting') {
+        if (c.next === 'approve') appr.push(c);
+        else waitOther.push(c);
+      } else if (c.group === 'working') {
+        working.push(c);
+      } else {
+        done.push(c);
+      }
+    });
+
+    var waitTotal = appr.length + waitOther.length;
+    var doneShown = done.slice(0, BC_DONE_LIMIT);
+    var omitted = Math.max(0, Number(bc.omitted) || 0);
+    var doneTotal = done.length + omitted;
+    var doneRest = (done.length - doneShown.length) + omitted;
+
+    var sumParts = [];
+    if (bc.stopAll) sumParts.push('<span class="bc-cnt bc-err">停止中</span>');
+    if (isStale) sumParts.push('<span class="bc-cnt bc-warn">古い</span>');
+    if (waitTotal) sumParts.push('<span class="bc-cnt">本人待ち ' + waitTotal + '件</span>');
+    if (working.length) sumParts.push('<span class="bc-cnt">処理中 ' + working.length + '件</span>');
+    if (doneTotal) sumParts.push('<span class="bc-cnt">終わり ' + doneTotal + '件</span>');
+
+    var isOpen = briefOpen !== null ? briefOpen : (waitTotal > 0 || isStale || !!bc.stopAll);
+    var h = '<details class="bc-panel" id="ibBriefPanel" data-bc-code="' + e(bc.code || '') + '"' + (isOpen ? ' open' : '') + '>' +
+      '<summary class="bc-head"><span class="bc-title-wrap"><span>段階1カード</span><span class="bc-ro">表示のみ</span></span>' +
+      '<span class="bc-summary">' + sumParts.join('') + '</span></summary>' +
+      '<div class="bc-body">';
+
+    if (bc.stopAll) {
+      h += '<div class="bc-banner bc-warn" id="ibBriefStop">機械層が停止中（STOP_ALL）のため、受け手が止まっています。</div>';
+    }
+    if (isStale) {
+      var genMs = Date.parse(String(bc.generatedAt || ''));
+      var ageMin = !isNaN(genMs) ? Math.max(0, Math.floor((nowMs - genMs) / 60000)) : null;
+      h += '<div class="bc-banner bc-warn" id="ibBriefStale">古い情報です' +
+        (ageMin !== null ? '（' + ageMin + '分前の情報です）' : '') + '。自動更新が止まっている可能性があります。</div>';
+    }
+
+    if (appr.length) {
+      h += '<div class="bc-sec" data-bc-sec="approve"><div class="bc-sub">承認待ち（' + appr.length + '件）</div>' +
+        appr.map(function (c) { return bcCardHtml(c, apMap, nowMs); }).join('') + '</div>';
+    }
+    if (waitOther.length) {
+      h += '<div class="bc-sec" data-bc-sec="waiting"><div class="bc-sub">そのほかの本人待ち（' + waitOther.length + '件）</div>' +
+        waitOther.map(function (c) { return bcCardHtml(c, apMap, nowMs); }).join('') + '</div>';
+    }
+    if (working.length) {
+      h += '<div class="bc-sec" data-bc-sec="working"><div class="bc-sub">処理中（' + working.length + '件）</div>' +
+        working.map(function (c) { return bcCardHtml(c, apMap, nowMs); }).join('') + '</div>';
+    }
+    if (doneTotal) {
+      h += '<div class="bc-sec" data-bc-sec="done"><div class="bc-sub">終わり（' + doneTotal + '件）</div>' +
+        doneShown.map(function (c) { return bcCardHtml(c, apMap, nowMs); }).join('') +
+        (doneRest > 0 ? '<div class="bc-more muted">ほか ' + doneRest + '件</div>' : '') + '</div>';
+    }
+
+    var genDt = bcFmtDt(bc.generatedAt);
+    h += '<div class="bc-foot muted">' +
+      (genDt ? '更新: ' + e(genDt) : '更新時刻不明') +
+      (bc.seq != null ? '（#' + e(bc.seq) + '・計 ' + e(total) + '件）' : '（計 ' + e(total) + '件）') +
+      '・表示のみ</div></div></details>';
+    return h;
   }
 
   // ---------- 懸賞の回ごと・項目ごと承認パネル ----------
@@ -455,12 +648,14 @@
     // 4. その他の user_actions
     addActionIf(function () { return true; });
 
-    cnt.textContent = rows.length + '件';
-    cnt.classList.toggle('zero', rows.length === 0);
+    var briefWait = bcWaitCount();
+    var totalWait = rows.length + briefWait;
+    cnt.textContent = totalWait + '件';
+    cnt.classList.toggle('zero', totalWait === 0);
     var sw = swipeItems().length;
     var html = sw ? '<button type="button" id="ibOpen" class="btn ib-open">はい/いいえでさばく（' + sw + '件）</button>' : '';
-    if (!rows.length) html += '<div class="muted">いまあなた待ちのものはありません</div>';
-    else html += '<ul class="wait-list">' + rows.map(function (r, k) {
+    if (!rows.length && !briefWait) html += '<div class="muted">いまあなた待ちのものはありません</div>';
+    else if (rows.length) html += '<ul class="wait-list">' + rows.map(function (r, k) {
       var go = r.kind !== 'action' || (window.Jump && Jump.canGo(r.a));
       var cls = 'wait-go' + (r.warn ? ' wait-warn' : '');
       var mainBtn = go ? '<button type="button" class="' + cls + '" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button>' : e(r.label);
@@ -469,6 +664,7 @@
       }
       return '<li>' + mainBtn + '</li>';
     }).join('') + '</ul>';
+    html += briefPanelHtml();
     html += sweepPanelHtml();
     var hid = inbox ? inbox.hidden : [];
     if (hid.length) {
@@ -512,6 +708,8 @@
         }).catch(function (err) { b.disabled = false; note('戻せませんでした: ' + err.message, 'error'); });
       };
     });
+    var bp = body.querySelector('#ibBriefPanel');
+    if (bp) bp.addEventListener('toggle', function () { briefOpen = bp.open; });
     bindSweepPanel(body);
   }
 

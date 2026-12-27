@@ -77,6 +77,7 @@ function makeGas() {
     Utilities: {
       formatDate: formatDate,
       getUuid: function () { return crypto.randomUUID(); },
+      sleep: function () {},
       DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
       computeDigest: function (alg, s) { return Array.prototype.map.call(crypto.createHash('sha256').update(String(s), 'utf8').digest(), function (b) { return b > 127 ? b - 256 : b; }); }
     },

@@ -786,3 +786,45 @@ a.swb-cname { color: #0071e3; }
 .se-today-list { margin-top: 6px; border-top: 1px solid #eee; }
 .se-trow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid #f0f0f2; font-size: 13px; }
 .se-trow:last-child { border-bottom: none; }
+/* v76 段階1カード（議題#064 A5・表示のみ） */
+.bc-panel { border: 1px solid #e2e2e7; border-radius: 12px; background: #fafafa; margin-top: 12px; overflow: hidden; }
+.bc-panel-err { border-color: #f2b8b5; background: #fff8f7; }
+.bc-head { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; cursor: pointer; background: #f2f4f8; font-weight: 700; font-size: 15px; }
+.bc-head::-webkit-details-marker { display: none; }
+.bc-title-wrap { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bc-ro { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #e8e8ed; color: #3a3a3c; }
+.bc-summary { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; font-size: 12px; font-weight: 600; color: #3a3a3c; }
+.bc-cnt { background: #fff; padding: 2px 8px; border-radius: 999px; border: 1px solid #ddd; white-space: nowrap; }
+.bc-cnt.bc-warn { background: #fff4e0; border-color: #e08a00; color: #8a4b00; }
+.bc-cnt.bc-err { background: #fde8e8; border-color: #e69999; color: #b3261e; }
+.bc-body { padding: 10px 12px; }
+.bc-banner { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.5; }
+.bc-banner.bc-warn { background: #fff4e0; border-left: 4px solid #e08a00; color: #7a4500; }
+.bc-banner.bc-err { background: #fde8e8; border-left: 4px solid #d70015; color: #8f1c17; }
+.bc-banner.bc-info { background: #eef6ff; border-left: 4px solid #0071e3; color: #0b4fa8; }
+.bc-banner.bc-muted { background: #f2f2f7; color: #6e6e73; margin-bottom: 0; }
+.bc-sub { font-size: 13px; font-weight: 700; color: #6e6e73; margin: 10px 0 6px; }
+.bc-sec:first-child .bc-sub { margin-top: 0; }
+.bc-card { background: #fff; border: 1px solid #e5e5ea; border-radius: 10px; padding: 9px 10px; margin-bottom: 7px; }
+.bc-card.bc-approve { background: #fffbf2; border-color: #f3c97a; }
+.bc-card.bc-expired-wait { border-color: #e08a00; }
+.bc-top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; margin-bottom: 4px; }
+.bc-st { padding: 1px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; }
+.bc-st-appr { background: #fff0cc; color: #8a4b00; }
+.bc-st-wait { background: #e8f0fe; color: #1a4fb5; }
+.bc-st-stop { background: #fde8e8; color: #b3261e; }
+.bc-st-work { background: #eef2f7; color: #3a4a60; }
+.bc-st-ok { background: #e6f6ea; color: #1d7a35; }
+.bc-st-fail { background: #fde8e8; color: #b3261e; }
+.bc-st-exp { background: #fff4e0; color: #a05a00; }
+.bc-st-done { background: #ececf0; color: #6e6e73; }
+.bc-kind { padding: 1px 7px; border-radius: 999px; background: #f2f2f7; color: #3a3a3c; font-size: 11px; font-weight: 600; }
+.bc-tainted { padding: 1px 7px; border-radius: 999px; background: #fce8f3; color: #9d174d; font-size: 11px; font-weight: 700; }
+.bc-id { font-size: 11px; font-family: ui-monospace, Menlo, monospace; margin-left: auto; }
+.bc-task { font-size: 14px; line-height: 1.5; color: #1d1d1f; overflow-wrap: anywhere; }
+.bc-readonly-note { font-size: 12px; color: #8a4b00; margin-top: 4px; font-weight: 600; }
+.bc-fail { font-size: 13px; color: #b3261e; margin-top: 4px; overflow-wrap: anywhere; }
+.bc-meta { font-size: 12px; margin-top: 4px; line-height: 1.5; }
+.bc-art { font-size: 11px; font-family: ui-monospace, Menlo, monospace; margin-top: 3px; overflow-wrap: anywhere; }
+.bc-more { font-size: 12px; text-align: right; margin-top: 2px; }
+.bc-foot { font-size: 11px; margin-top: 8px; padding-top: 6px; border-top: 1px solid #eee; line-height: 1.5; }
