@@ -5,9 +5,8 @@
   // project → 開くメニュー項目（index.html の ☰メニューのボタン）と、目立たせる項目の探し方
   var ROUTES = {
     meeting:      { page: '会議', list: 'meetList', find: meetingCard },
-    sweep:        { page: '自動化', tab: 'sweep', list: 'swList' },
+    sweep:        { page: '自動化', tab: 'sweep', list: 'seList', find: function () { return document.getElementById('seSection'); } },
     sweep_won:    { page: '自動化', tab: 'sweep', list: 'seList', find: sweepWonCard },
-    sweep_post:   { page: '自動化', tab: 'sweep', list: 'spList', find: function () { return document.getElementById('spSection'); } },
     report:       { page: '勉強', tab: 'report', find: reportCard },
     exam_predict: { page: '勉強', tab: 'ep' },
     textbook:     { page: '勉強', tab: 'ep', find: textbookCard },

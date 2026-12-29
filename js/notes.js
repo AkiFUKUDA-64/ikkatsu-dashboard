@@ -35,14 +35,18 @@
     return '<span class="badge ' + cls + '">' + esc(r.stageLabel) + '</span>' + (r.shortage ? '<span class="badge short">素材不足</span>' : '');
   }
   function reqRow(r) {
-    var label = r.kind === 'grad' ? (r.pageName || (r.subject + ' ' + r.section)) : ('部' + r.part + (r.range ? ' ' + r.range.replace(/（.*$/, '') : ''));
+    var label = r.kind === 'grad'
+      ? (r.pageName || (r.subject + ' ' + r.section))
+      : (r.part ? ('部' + r.part + (r.range ? ' ' + r.range.replace(/（.*$/, '') : '')) : (r.pageName || '部ページ'));
     var sub = [];
     if (r.state && r.state !== r.stageLabel) sub.push('状態: ' + r.state);
-    sub.push('更新 ' + r.updated);
-    var link = r.stage === 'done' && r.pageUrl ? '<a href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener" class="ntlink">ページを開く</a>' : '';
+    if (r.updated) sub.push('更新 ' + r.updated);
+    var link = r.stage === 'done' && r.pageUrl
+      ? '<a href="' + esc(r.pageUrl) + '" target="_blank" rel="noopener" class="ntlink">ページを開く</a>'
+      : (r.source === 'final' && r.fileUrl ? '<a href="' + esc(r.fileUrl) + '" target="_blank" rel="noopener" class="ntlink">確定稿を開く</a>' : '');
     var cancel = r.cancelable ? '<button type="button" class="mini del" data-ntcancel="' + esc(r.fileId) + '">取り消す</button>' : '';
     return '<div class="ntreq"><div class="body"><div class="cn">' + esc(label) + ' ' + badge(r) + '</div>' +
-      '<div class="cs">' + sub.map(esc).join('・') + '</div>' + (link || cancel ? '<div class="gbtns">' + link + cancel + '</div>' : '') + '</div></div>';
+      (sub.length ? '<div class="cs">' + sub.map(esc).join('・') + '</div>' : '') + (link || cancel ? '<div class="gbtns">' + link + cancel + '</div>' : '') + '</div></div>';
   }
   function render(kind) {
     var d = st[kind].data, h = '';
@@ -123,13 +127,14 @@
     var t = curTest(), d = st.study.data;
     if (!t) return null;
     var same = (d.requests || []).filter(function (r) { return r.kind === 'study' && r.subject === t.subject && r.testDate === t.testDate; });
-    var open = same.filter(function (r) { return r.stage !== 'done'; });
+    var open = same.filter(function (r) { return r.source !== 'schedule' && r.stage !== 'done'; });
+    var hasDone = !open.length && (same.some(function (r) { return r.stage === 'done'; }) || !!(t.partStatus === '完成' || t.hasFinal));
     var from = parseInt($('ntSFrom').value, 10), to = parseInt($('ntSTo').value, 10), parts = parseInt($('ntSParts').value, 10);
     var err = '';
     if (!(from >= 1 && to >= from && to <= 30)) err = '範囲を確かめてください（始め≦終わり、第30回まで）';
     else if (!(parts >= 1 && parts <= 6)) err = '部の数は1〜6にしてください';
     else if (parts > to - from + 1) err = '部の数が回数より多くなっています';
-    return { t: t, open: open, rebuild: !open.length && same.length > 0, from: from, to: to, parts: parts, err: err,
+    return { t: t, open: open, rebuild: hasDone, from: from, to: to, parts: parts, err: err,
       useEp: $('ntSUseEp').checked, waitEp: $('ntSUseEp').checked && !(t.ep && t.ep.exists) };
   }
   function studyCheck() {
@@ -137,8 +142,9 @@
     if (!s) return;
     $('ntSSplit').textContent = s.err ? s.err : split(s.from, s.to, s.parts).map(function (p) { return '部' + p.part + ' 第' + p.from + '〜' + p.to + '回'; }).join('・');
     $('ntSSplit').className = s.err ? 'error' : 'muted';
-    var ep = s.t.ep || {};
-    $('ntSEp').textContent = '予想問題：' + (ep.exists ? 'あり（作成日 ' + ep.created + '）' : 'なし' + (s.useEp ? '（予想問題の作成も同時に依頼し、届くまでノートは待ちます）' : '') + (ep.folder ? '' : '・予想問題フォルダに科目が見つかりません'));
+    var ep = s.t.ep || {}, mat = s.t.materials || null;
+    $('ntSEp').textContent = '予想問題：' + (ep.exists ? 'あり（作成日 ' + ep.created + '）' : 'なし' + (s.useEp ? '（予想問題の作成も同時に依頼し、届くまでノートは待ちます）' : '') + (ep.folder ? '' : '・予想問題/2026秋フォルダに科目が見つかりません')) +
+      (mat && !mat.folder ? '・授業資料/2026秋フォルダに科目が見つかりません' : '');
     var note = $('ntSNote'), btn = $('ntSSend');
     if (s.open.length) {
       note.className = 'error';

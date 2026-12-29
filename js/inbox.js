@@ -1,47 +1,30 @@
-// あなた待ち（v35〜・v74 懸賞の回ごと/項目ごと承認パネル追加）：
-// ・ホームの一覧に AI活用・ルール変更の提案・懸賞の承認待ち（朝昼夜の回ごと／項目ごと）を出し、はい/いいえでさばく山も提供。
-// ・懸賞候補（Muse提出）と通常投稿案は、ホームの「あなた待ち」内でそのまま回ごと一括／選択まとめて／項目ごとに承認・却下できる。
-//   承認すると「承認済み・実行待ち」になり Discord「懸賞」へ通知（自動実行は始まらず、本人が Muse アプリで一言送ると実行開始）。
+// あなた待ち（v35〜・v77 懸賞承認UI削除、当選通知のみ維持）：
+// ・ホームの一覧に AI活用・ルール変更の提案・会議・レポート・教科書読み取り・運用台帳異常・段階1カード・懸賞当選を出し、はい/いいえでさばく山も提供。
+// ・懸賞の候補承認・通常投稿承認はチャット承認に戻したため、ホームのあなた待ちには表示しない。
 // ・はい/いいえでさばく山：左＝はい、右＝いいえ、上＝あとで（この回の最後へ）
-//   懸賞の応募候補（Muse提出 sc）：はい＝承認（実行待ちへ）／いいえ＝却下
-//   投稿予定（post）：はい＝この文で承認（実行待ちへ）／いいえ＝却下
 //   レポート承認：はい＝承認（report_approve・コメントなし）／いいえ＝レポート画面へ
 //   止まっている通知（監視・同期・献立・集中ガード）：はい＝見た（中身が変わるまで隠す）／いいえ＝その画面へ
 //   ルール変更の提案：はい＝ルールのシートに書く／いいえ＝却下（同じ提案は30日出ない）
+//   教科書読み取り：はい＝見た／いいえ＝教科書画面へ
 // ・中身は外から来た文なので、画面に出すときは必ず esc() を通す。リンクは https のものだけ
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var actions = null;      // dashboard_state の user_actions（dash.js の renderHome から）
   var inbox = null;        // サーバーの inbox
   var inboxErr = '';
-  var sweepMsg = null;     // {cls, text}：懸賞承認パネルの結果メッセージ（再描画しても残す）
-  var postEdits = {};      // postId → 編集中の文面
-  var sweepSel = {};       // batchId → { c:<id>: true, p:<id>: true }
-  var sweepBusy = false;
   var briefOpen = null;    // 段階1カードパネルの開閉（ユーザー操作後に保持）
   var BC_DONE_LIMIT = 5;
   var BC_WORK_STATE = { received: '受付済み', checked: '確認済み', proposed: '提案済み', confirmed: '確定済み', queued: '実行待ち', running: '実行中', submitted: '照合待ち' };
   var deck = [];           // スワイプの山（先頭が今のカード）
   var pending = [];        // 10秒待ちの送信 {item, label, timer, until, run}
   var inflight = {};
-  var UNDO_SEC = 10, SENT_KEY = 'ikkatsu_inbox_sent', SENT_DAYS = 1, POST_MAX = 280;
-  var TAGS = { sc: '懸賞候補', report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', post: '懸賞Xの投稿予定', tb: '教科書読み取り' };
-  var YES = { sc: '承認（実行待ちへ）', report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', post: 'この文で承認', tb: '見た' };
-  var NO = { sc: '却下', report: 'レポート画面へ', notice: '画面で見る', rule: '却下', post: '却下', tb: '教科書画面へ' };
-  var POST_KIND = { normal: '通常投稿', campaign_quote: 'キャンペーン（引用）', campaign_reply: 'キャンペーン（返信）' };
+  var UNDO_SEC = 10, SENT_KEY = 'ikkatsu_inbox_sent', SENT_DAYS = 1;
+  var TAGS = { report: 'レポート承認', notice: '止まっている通知', rule: 'ルール変更の提案', tb: '教科書読み取り' };
+  var YES = { report: '承認する（コメントなし）', notice: '見た', rule: 'シートに書く', tb: '見た' };
+  var NO = { report: 'レポート画面へ', notice: '画面で見る', rule: '却下', tb: '教科書画面へ' };
 
   function e(s) { return esc(s == null ? '' : s); }
   function link(u, text) { return /^https:\/\//.test(u || '') ? '<a href="' + e(u) + '" target="_blank" rel="noopener noreferrer">' + e(text) + '</a>' : ''; }
-  function postWeight(text) {
-    if (window.SweepPosts && SweepPosts.weight) return SweepPosts.weight(text);
-    var s = String(text || ''); if (s.normalize) s = s.normalize('NFC');
-    var n = 0; s = s.replace(/https?:\/\/[^\s　]+/g, function () { n += 23; return ''; });
-    for (var i = 0; i < s.length; i++) {
-      var c = s.codePointAt(i); if (c > 0xffff) i++;
-      n += (c <= 0x10ff || (c >= 0x2000 && c <= 0x200d) || (c >= 0x2010 && c <= 0x201f) || (c >= 0x2032 && c <= 0x2037)) ? 1 : 2;
-    }
-    return n;
-  }
 
   // ---------- この端末で送ったもの（1日覚える） ----------
   function sentAll() {
@@ -69,7 +52,9 @@
     if (!inbox) return [];
     var sent = sentAll(), wait = {};
     pending.forEach(function (p) { wait[p.item.key] = 1; });
-    return inbox.swipe.filter(function (x) { return !sent[x.key] && !inflight[x.key] && !wait[x.key]; });
+    return (inbox.swipe || []).filter(function (x) {
+      return x && x.kind !== 'sc' && x.kind !== 'post' && x.kind !== 'sweep' && !sent[x.key] && !inflight[x.key] && !wait[x.key];
+    });
   }
 
   // 止まっている通知のうち「見た」にしたもの（中身が同じ間）は一覧から外す
@@ -274,303 +259,6 @@
     return h;
   }
 
-  // ---------- 懸賞の回ごと・項目ごと承認パネル ----------
-  function selMap(batchId) { return sweepSel[batchId] || (sweepSel[batchId] = {}); }
-  function batchSelCounts(b) {
-    var m = selMap(b.batchId), cids = [], pids = [];
-    (b.candidates || []).forEach(function (c) { if (m['c:' + c.id]) cids.push(c.id); });
-    (b.posts || []).forEach(function (p) { if (m['p:' + p.id]) pids.push(p.id); });
-    return { cids: cids, pids: pids, total: cids.length + pids.length };
-  }
-
-  function sweepPanelHtml() {
-    if (!inbox) return '';
-    var sent = sentAll();
-    var batches = (inbox.sweepBatches || []).map(function (b) {
-      return {
-        batchId: b.batchId, date: b.date, slot: b.slot, slotLabel: b.slotLabel, label: b.label,
-        candidates: (b.candidates || []).filter(function (c) { return !sent['sc:' + c.id] && !inflight['sc:' + c.id]; }),
-        posts: (b.posts || []).filter(function (p) { return !sent['post:' + p.id] && !inflight['post:' + p.id]; })
-      };
-    }).filter(function (b) { return b.candidates.length > 0 || b.posts.length > 0; });
-    var ready = inbox.sweepReady || { candidates: 0, posts: 0, total: 0 };
-    var meta = inbox.sweepPostMeta || null;
-    var hasStop = !!(meta && (meta.machineStopped || meta.queuedCount > 0));
-    if (!batches.length && !ready.total && !hasStop && !sweepMsg) return '';
-
-    var h = '<div class="swb-wrap" id="ibSweepPanel">';
-    if (meta && meta.machineStopped) {
-      h += '<div class="sp-banner">機械層が自動停止中（APPROVAL_STOP）のため保留モードです。ここから承認・却下でき、再開後に自動同期されます。</div>';
-    } else if (meta && meta.queuedCount > 0) {
-      h += '<div class="sp-banner info">機械層への同期待ち（保留）が ' + e(meta.queuedCount) + '件あります（承認・実行待ちは通常どおり使えます）。</div>';
-    }
-    if (ready.total > 0) {
-      h += '<div class="swb-ready" id="ibSweepReadyBar"><div><b>承認済み・実行待ち：</b>応募候補 ' + e(ready.candidates) + '件・投稿案 ' + e(ready.posts) + '件</div>' +
-        '<div class="muted">Museアプリを開いて懸賞チャットで一言送ると実行を開始できます</div></div>';
-    }
-    if (sweepMsg) {
-      h += '<div id="ibSweepMsg" class="swb-msg ' + e(sweepMsg.cls) + '" role="status">' + e(sweepMsg.text) + '</div>';
-    } else {
-      h += '<div id="ibSweepMsg" class="swb-msg hidden" role="status"></div>';
-    }
-    if (batches.length) {
-      var quota = meta ? '（今日の投稿枠 ' + meta.todaySubmitted + '/' + meta.dailyLimit + '件・残り ' + meta.remaining + '件' + (meta.todayRejected ? '・却下戻し ' + meta.todayRejected + '件' : '') + '）' : '';
-      h += '<div class="swb-title">懸賞の承認（回ごと・項目ごと）<span class="muted swb-quota">' + e(quota) + '</span></div>';
-      h += batches.map(function (b) {
-        var m = selMap(b.batchId);
-        var sc = batchSelCounts(b);
-        var approvableCands = b.candidates.filter(function (c) { return c.kind !== 'ex'; });
-        var canBatchApprove = approvableCands.length + b.posts.length > 0;
-        var summaryBadges = [];
-        if (b.candidates.length) summaryBadges.push('候補 ' + b.candidates.length + '件');
-        if (b.posts.length) summaryBadges.push('投稿 ' + b.posts.length + '件');
-        var bh = '<details class="swb-batch" data-batch="' + e(b.batchId) + '" open>' +
-          '<summary class="swb-head"><span class="swb-bname">' + e(b.label) + '</span><span class="swb-bcnt">' + e(summaryBadges.join('・')) + '</span></summary>' +
-          '<div class="swb-body">';
-        bh += '<div class="swb-batch-act">' +
-          '<button type="button" class="btn small" data-swb-batch="approve" data-batch="' + e(b.batchId) + '"' + (sweepBusy || !canBatchApprove ? ' disabled' : '') + '>この回をすべて承認</button>' +
-          '<button type="button" class="btn secondary small" data-swb-batch="reject" data-batch="' + e(b.batchId) + '"' + (sweepBusy ? ' disabled' : '') + '>この回をすべて却下</button>' +
-          '</div>';
-        if (b.candidates.length + b.posts.length > 1) {
-          bh += '<div class="swb-selbar">' +
-            '<button type="button" class="linkbtn" data-swb-all="' + e(b.batchId) + '">' + (sc.total ? '選択を解除' : '全部チェック') + '</button>' +
-            (sc.total ? '<button type="button" class="btn small" data-swb-sel="approve" data-batch="' + e(b.batchId) + '"' + (sweepBusy ? ' disabled' : '') + '>選択 ' + sc.total + '件を承認</button>' +
-              '<button type="button" class="btn secondary small" data-swb-sel="reject" data-batch="' + e(b.batchId) + '"' + (sweepBusy ? ' disabled' : '') + '>選択を却下</button>' : '<span class="muted">チェックしてまとめて承認・却下もできます</span>') +
-            '</div>';
-        }
-        if (b.posts.length) {
-          bh += '<div class="swb-sub">投稿案（' + b.posts.length + '件）</div>';
-          bh += b.posts.map(function (p) {
-            var txt = postEdits[p.id] != null ? postEdits[p.id] : p.postText;
-            var w = postWeight(txt), over = w > POST_MAX || !txt.trim();
-            return '<div class="swb-item swb-post" data-post="' + e(p.id) + '">' +
-              '<div class="swb-itop">' +
-                '<label class="swb-chk"><input type="checkbox" data-swb-chk="p" data-batch="' + e(b.batchId) + '" data-id="' + e(p.id) + '"' + (m['p:' + p.id] ? ' checked' : '') + '></label>' +
-                '<span class="sp-kind">' + e(POST_KIND[p.kind] || p.kind) + '</span>' +
-                (p.queued ? '<span class="sp-queued">保留</span>' : '') +
-                (p.campaign ? '<span class="sp-camp">' + e(p.campaign) + '</span>' : '') +
-                (p.deadline ? '<span class="muted">締切 ' + e(p.deadline) + '</span>' : '') +
-              '</div>' +
-              '<textarea class="swb-ta" data-swb-ta="' + e(p.id) + '"' + (sweepBusy ? ' disabled' : '') + '>' + e(txt) + '</textarea>' +
-              '<div class="swb-pfoot">' +
-                '<span class="sp-count' + (w > POST_MAX ? ' over' : '') + '" id="swbw_' + e(p.id) + '">' + w + ' / ' + POST_MAX + (txt !== p.postText ? '・編集中' : '') + '</span>' +
-                '<div class="swb-ibtns">' +
-                  '<button type="button" class="btn small" data-swb-post="approve" data-id="' + e(p.id) + '"' + (sweepBusy || over ? ' disabled' : '') + '>承認</button>' +
-                  '<button type="button" class="btn secondary small" data-swb-post="reject" data-id="' + e(p.id) + '"' + (sweepBusy ? ' disabled' : '') + '>却下</button>' +
-                '</div>' +
-              '</div></div>';
-          }).join('');
-        }
-        if (b.candidates.length) {
-          bh += '<div class="swb-sub">応募候補（' + b.candidates.length + '件）</div>';
-          bh += b.candidates.map(function (c) {
-            var isEx = c.kind === 'ex';
-            var metaParts = [];
-            if (c.prize) metaParts.push('賞品: ' + c.prize);
-            if (c.deadline) metaParts.push('締切: ' + c.deadline);
-            if (c.action) metaParts.push(c.action);
-            return '<div class="swb-item swb-cand ' + e(c.kind) + '" data-cand="' + e(c.id) + '">' +
-              '<div class="swb-crow">' +
-                '<label class="swb-chk"><input type="checkbox" data-swb-chk="c" data-batch="' + e(b.batchId) + '" data-id="' + e(c.id) + '"' + (m['c:' + c.id] ? ' checked' : '') + (isEx ? ' disabled' : '') + '></label>' +
-                '<div class="swb-cbody">' +
-                  '<div class="swb-ctop">' +
-                    (c.url ? '<a class="swb-cname" href="' + e(c.url) + '" target="_blank" rel="noopener noreferrer">' + e(c.name) + '</a>' : '<span class="swb-cname">' + e(c.name) + '</span>') +
-                    '<span class="badge ' + e(c.kind) + '">' + e(c.verdict || 'OK') + '</span>' +
-                  '</div>' +
-                  (metaParts.length ? '<div class="swb-cmeta muted">' + e(metaParts.join(' ・ ')) + '</div>' : '') +
-                  (c.note ? '<div class="swb-cnote">' + e(c.note) + '</div>' : '') +
-                '</div>' +
-              '</div>' +
-              '<div class="swb-ibtns">' +
-                '<button type="button" class="btn small" data-swb-cand="approve" data-id="' + e(c.id) + '"' + (sweepBusy || isEx ? ' disabled' : '') + '>承認</button>' +
-                '<button type="button" class="btn secondary small" data-swb-cand="reject" data-id="' + e(c.id) + '"' + (sweepBusy ? ' disabled' : '') + '>却下</button>' +
-              '</div></div>';
-          }).join('');
-        }
-        return bh + '</div></details>';
-      }).join('');
-    }
-    return h + '</div>';
-  }
-
-  function bindSweepPanel(body) {
-    var panel = body.querySelector('#ibSweepPanel');
-    if (!panel || !inbox) return;
-    var findBatch = function (bid) { return (inbox.sweepBatches || []).filter(function (x) { return x.batchId === bid; })[0]; };
-    var collectEdits = function (pids) {
-      var out = {};
-      (pids || []).forEach(function (id) { if (postEdits[id] != null) out[id] = postEdits[id]; });
-      return out;
-    };
-    var notifyTail = function (n) {
-      if (!n) return '';
-      if (n.sent) return 'Discord「懸賞」へ通知しました。';
-      if (n.skipped === 'webhook_not_set') return '（※Discord通知先は未設定のためスキップ）';
-      return '';
-    };
-
-    panel.querySelectorAll('textarea[data-swb-ta]').forEach(function (ta) {
-      ta.oninput = function () {
-        var id = ta.dataset.swbTa, w = postWeight(ta.value);
-        postEdits[id] = ta.value;
-        var el = $('swbw_' + id);
-        if (el) { el.textContent = w + ' / ' + POST_MAX + '・編集中'; el.classList.toggle('over', w > POST_MAX); }
-        var btn = panel.querySelector('[data-swb-post="approve"][data-id="' + id + '"]');
-        if (btn) btn.disabled = sweepBusy || w > POST_MAX || !ta.value.trim();
-      };
-    });
-
-    panel.querySelectorAll('input[data-swb-chk]').forEach(function (cb) {
-      cb.onchange = function () {
-        var m = selMap(cb.dataset.batch), k = cb.dataset.swbChk + ':' + cb.dataset.id;
-        if (cb.checked) m[k] = true; else delete m[k];
-        draw();
-      };
-    });
-
-    panel.querySelectorAll('[data-swb-all]').forEach(function (btn) {
-      btn.onclick = function () {
-        var b = findBatch(btn.dataset.swbAll);
-        if (!b) return;
-        var m = selMap(b.batchId), cur = batchSelCounts(b);
-        Object.keys(m).forEach(function (k) { delete m[k]; });
-        if (!cur.total) {
-          (b.candidates || []).forEach(function (c) { if (c.kind !== 'ex') m['c:' + c.id] = true; });
-          (b.posts || []).forEach(function (p) { m['p:' + p.id] = true; });
-        }
-        draw();
-      };
-    });
-
-    var runBatch = function (b, dec, cids, pids) {
-      if (sweepBusy) return;
-      if (dec === 'approve') {
-        for (var i = 0; i < pids.length; i++) {
-          var txt = postEdits[pids[i]];
-          if (txt != null && (postWeight(txt) > POST_MAX || !txt.trim())) {
-            sweepMsg = { cls: 'error', text: '編集中の投稿案の文字数が上限を超えているか空です' };
-            draw(); return;
-          }
-        }
-      }
-      var actLabel = dec === 'approve' ? '承認（実行待ちへ）' : '却下';
-      var confirmText = b.label + ' の項目をまとめて' + actLabel + 'します。\n' +
-        '・応募候補: ' + cids.length + '件\n・投稿案: ' + pids.length + '件\n\n' +
-        (dec === 'approve'
-          ? '承認すると「承認済み・実行待ち」になり、Discord「懸賞」へ通知されます（自動実行は始まらず、Museアプリで一言送ると開始します）。\n\nよいですか？'
-          : '却下した投稿案の枠は当日枠に戻ります。\n\nよいですか？');
-      var exec = function () {
-        sweepBusy = true;
-        sweepMsg = { cls: 'muted', text: actLabel + 'を送信中…' };
-        draw();
-        var req = { batch_id: b.batchId, candidate_ids: cids, post_ids: pids, decision: dec };
-        if (dec === 'approve') req.edits = collectEdits(pids);
-        api('sweep_batch_decide', req).then(function (r) {
-          sweepBusy = false;
-          if (!r || !r.ok) throw new Error((r && r.error) || '処理できませんでした');
-          pids.forEach(function (id) { delete postEdits[id]; });
-          delete sweepSel[b.batchId];
-          var cN = (r.candidates && r.candidates.updated ? r.candidates.updated.length : 0);
-          var pN = (r.posts && r.posts.updated ? r.posts.updated.length : 0);
-          sweepMsg = {
-            cls: 'ok',
-            text: dec === 'approve'
-              ? b.label + '：候補 ' + cN + '件・投稿 ' + pN + '件を承認済み・実行待ちにしました。' + notifyTail(r.notify)
-              : b.label + '：候補 ' + cN + '件・投稿 ' + pN + '件を却下しました。'
-          };
-          load();
-          if (window.SweepPosts && SweepPosts.load) SweepPosts.load();
-        }).catch(function (err) {
-          sweepBusy = false;
-          sweepMsg = { cls: 'error', text: '処理に失敗しました: ' + err.message };
-          draw();
-        });
-      };
-      if (typeof window.askConfirm === 'function') window.askConfirm(confirmText, dec === 'approve' ? 'まとめて承認' : 'まとめて却下', exec);
-      else exec();
-    };
-
-    panel.querySelectorAll('[data-swb-batch]').forEach(function (btn) {
-      btn.onclick = function () {
-        var b = findBatch(btn.dataset.batch), dec = btn.dataset.swbBatch;
-        if (!b) return;
-        var cids = (b.candidates || []).filter(function (c) { return dec === 'reject' || c.kind !== 'ex'; }).map(function (c) { return c.id; });
-        var pids = (b.posts || []).map(function (p) { return p.id; });
-        if (!cids.length && !pids.length) return;
-        runBatch(b, dec, cids, pids);
-      };
-    });
-
-    panel.querySelectorAll('[data-swb-sel]').forEach(function (btn) {
-      btn.onclick = function () {
-        var b = findBatch(btn.dataset.batch), dec = btn.dataset.swbSel;
-        if (!b) return;
-        var sc = batchSelCounts(b);
-        if (!sc.total) return;
-        runBatch(b, dec, sc.cids, sc.pids);
-      };
-    });
-
-    panel.querySelectorAll('[data-swb-cand]').forEach(function (btn) {
-      btn.onclick = function () {
-        if (sweepBusy) return;
-        var id = btn.dataset.id, dec = btn.dataset.swbCand;
-        sweepBusy = true;
-        sweepMsg = { cls: 'muted', text: (dec === 'approve' ? '承認' : '却下') + 'を送信中…' };
-        draw();
-        api('sc_decide', { id: id, decision: dec }).then(function (r) {
-          sweepBusy = false;
-          if (!r || !r.ok) {
-            if (r && (r.done || r.alreadyDecided || r.gone)) load();
-            throw new Error((r && r.error) || '処理できませんでした');
-          }
-          sweepMsg = {
-            cls: 'ok',
-            text: dec === 'approve'
-              ? '応募候補を承認済み・実行待ちにしました。' + notifyTail(r.notify)
-              : '応募候補を却下しました。'
-          };
-          load();
-        }).catch(function (err) {
-          sweepBusy = false;
-          sweepMsg = { cls: 'error', text: err.message };
-          draw();
-        });
-      };
-    });
-
-    panel.querySelectorAll('[data-swb-post]').forEach(function (btn) {
-      btn.onclick = function () {
-        if (sweepBusy) return;
-        var id = btn.dataset.id, dec = btn.dataset.swbPost;
-        var req = { id: id, decision: dec };
-        if (dec === 'approve' && postEdits[id] != null) req.text = postEdits[id];
-        sweepBusy = true;
-        sweepMsg = { cls: 'muted', text: (dec === 'approve' ? '承認' : '却下') + 'を送信中…' };
-        draw();
-        api('sp_decide', req).then(function (r) {
-          sweepBusy = false;
-          if (!r || !r.ok) {
-            if (r && (r.done || r.alreadyDecided || r.gone)) load();
-            throw new Error((r && r.error) || '処理できませんでした');
-          }
-          delete postEdits[id];
-          sweepMsg = {
-            cls: 'ok',
-            text: dec === 'approve'
-              ? '投稿案を承認済み・実行待ちにしました' + (r.edited ? '（直した文）' : '') + '。' + notifyTail(r.notify)
-              : '投稿案を却下しました（当日枠に戻しました）。'
-          };
-          load();
-          if (window.SweepPosts && SweepPosts.load) SweepPosts.load();
-        }).catch(function (err) {
-          sweepBusy = false;
-          sweepMsg = { cls: 'error', text: err.message };
-          draw();
-        });
-      };
-    });
-  }
 
   // ---------- ホームの一覧 ----------
   function setActions(items) { actions = items || []; draw(); }
@@ -582,6 +270,7 @@
     var addActionIf = function (fn) {
       actions.forEach(function (a, i) {
         if (usedActions[i] || hiddenNotice(a)) return;
+        if (a && a.project === 'sweep') return;   // 懸賞承認はチャット承認へ移行済み
         if (fn(a)) { usedActions[i] = true; rows.push({ kind: 'action', a: a, i: i, label: a.label }); }
       });
     };
@@ -593,9 +282,8 @@
     var hasReportAction = function (rpt) {
       return actions.some(function (a) { return a.project === 'report' && String(a.label).indexOf(rpt) >= 0; });
     };
-    var hasSweepAction = actions.some(function (a) { return a.project === 'sweep'; });
 
-    // 1. 承認・判断待ち（会議・レポート・ルール提案・懸賞）
+    // 1. 承認・判断待ち（会議・レポート・ルール提案・懸賞当選）
     addActionIf(function (a) { return a.project === 'meeting'; });
     if (inbox) {
       (inbox.meetings || []).forEach(function (m) {
@@ -612,15 +300,6 @@
         if (sent[r.key]) return;
         rows.push({ kind: 'rule', key: r.key, label: 'ルール変更の提案：' + r.tabName + (r.row ? ' ' + r.row + '行目' : ' に行を足す') + '（' + (r.source || '提案元不明') + '）' });
       });
-      var posts = (inbox.swipe || []).filter(function (x) { return x.kind === 'post' && !sent[x.key]; }).length;
-      if (posts) rows.push({ kind: 'post', label: '投稿予定 ' + posts + '件' });
-    }
-    addActionIf(function (a) { return a.project === 'sweep'; });
-    if (inbox && !hasSweepAction) {
-      var sweeps = swipeItems().filter(function (x) { return x.kind === 'sc'; }).length;
-      if (sweeps) rows.push({ kind: 'sweep', label: '懸賞の応募候補 ' + sweeps + '件' });
-    }
-    if (inbox) {
       (inbox.sweepWon || []).forEach(function (w) { rows.push({ kind: 'won', label: '懸賞に当選：' + w.name + (w.prize ? '（' + w.prize + '）' : '') }); });
     }
 
@@ -645,7 +324,7 @@
       if (inbox.aiMaybe) rows.push({ kind: 'ai', tab: 'maybe', label: 'AI活用 導入済みかも ' + inbox.aiMaybe + '件' });
     }
 
-    // 4. その他の user_actions
+    // 4. その他の user_actions（project === 'sweep' は addActionIf で除外済み）
     addActionIf(function () { return true; });
 
     var briefWait = bcWaitCount();
@@ -665,7 +344,6 @@
       return '<li>' + mainBtn + '</li>';
     }).join('') + '</ul>';
     html += briefPanelHtml();
-    html += sweepPanelHtml();
     var hid = inbox ? inbox.hidden : [];
     if (hid.length) {
       html += '<details class="ib-hidden"><summary>見た・見送りにしたもの（' + hid.length + '件）</summary>' + hid.map(function (h) {
@@ -682,10 +360,8 @@
         if (r.kind === 'action') Jump.go(r.a);
         else if (r.kind === 'meeting' && window.Jump) Jump.go({ project: 'meeting', label: r.label });
         else if (r.kind === 'report' && window.Jump) Jump.go({ project: 'report', rpt: r.rpt, label: r.label });
-        else if (r.kind === 'sweep' && window.Jump) Jump.go({ project: 'sweep', label: r.label });
         else if (r.kind === 'ai') openAi(r.tab);
         else if (r.kind === 'rule') openDeck(r.key);
-        else if (r.kind === 'post' && window.Jump) Jump.go({ project: 'sweep_post', label: r.label });
         else if (r.kind === 'won' && window.Jump) Jump.go({ project: 'sweep_won', label: r.label });
         else if (r.kind === 'tb' && window.Jump) Jump.go({ project: 'textbook', jobId: r.jobId, subject: r.subject, label: r.label });
         else if (r.kind === 'ops' && window.Jump) Jump.go({ project: 'ops_ledger', label: r.label });
@@ -710,7 +386,6 @@
     });
     var bp = body.querySelector('#ibBriefPanel');
     if (bp) bp.addEventListener('toggle', function () { briefOpen = bp.open; });
-    bindSweepPanel(body);
   }
 
   function openAi(tab) {
@@ -740,18 +415,8 @@
   function note(text, cls) { var m = $('ibMsg'); m.className = 'ib-msg ' + (cls || 'muted'); m.textContent = text || ''; m.classList.toggle('hidden', !text); }
 
   function cardBody(x) {
-    var h = '<div class="ait-top"><span class="ib-tag ib-' + e(x.kind) + '">' + e(TAGS[x.kind]) + '</span>' +
-      (x.kind === 'sc' && x.warn ? '<span class="ait-badge warn">要注意</span>' : '') +
-      (x.batchLabel ? '<span class="sp-slot">' + e(x.batchLabel) + '</span>' : '') + '</div>';
-    if (x.kind === 'sc') {
-      h += '<h3>' + e(x.title) + '</h3><dl class="ib-dl">' +
-        (x.deadline ? '<dt>締切</dt><dd>' + e(x.deadline) + '</dd>' : '') +
-        (x.prize ? '<dt>賞品</dt><dd>' + e(x.prize) + '</dd>' : '') +
-        (x.action ? '<dt>応募方法</dt><dd>' + e(x.action) + '</dd>' : '') +
-        (x.verdict ? '<dt>判定</dt><dd>' + e(x.verdict) + '</dd>' : '') +
-        (x.note ? '<dt>注意点</dt><dd>' + e(x.note) + '</dd>' : '') + '</dl>' +
-        '<div class="ait-links">' + link(x.url, '応募ページを開く') + '</div>';
-    } else if (x.kind === 'report') {
+    var h = '<div class="ait-top"><span class="ib-tag ib-' + e(x.kind) + '">' + e(TAGS[x.kind]) + '</span></div>';
+    if (x.kind === 'report') {
       h += '<h3>' + e(x.title) + '</h3>' + (x.theme ? '<p class="ib-p">' + e(x.theme) + '</p>' : '') +
         '<div class="muted ib-p">いまの状態：' + e(x.state) + '</div><div class="ait-links">' + link(x.url, 'レポートを開く') + '</div>';
     } else if (x.kind === 'notice') {
@@ -760,9 +425,6 @@
       h += '<h3>' + e(x.label) + '</h3>' +
         (x.detail ? '<div class="ib-post">' + e(x.detail) + '</div>' : '') +
         '<div class="muted ib-p">「見た」にすると、状態が変わるまで出ません（あとで戻せます）。直すときは「教科書画面へ」</div>';
-    } else if (x.kind === 'post') {
-      h += '<div class="muted ib-p">' + e(POST_KIND[x.postKind] || x.postKind) + (x.campaign ? '・' + e(x.campaign) : '') + (x.deadline ? '・締切 ' + e(x.deadline) : '') + (x.queued ? '・保留中' : '') + '</div>' +
-        '<div class="ib-post">' + e(x.text) + '</div><div class="muted ib-p">' + e(x.weight) + ' / 280　直してから承認するときはホームの「懸賞の承認」または懸賞画面で</div>';
     } else if (x.kind === 'rule') {
       h += '<h3>' + e(x.tabName) + (x.row ? '　' + e(x.row) + '行目を変える' : '　に行を足す') + '</h3>';
       var n = Math.max(x.before.length, x.after.length), cols = '';
@@ -837,16 +499,12 @@
     if (d === 'yes') {
       deck.shift();
       if (x.kind === 'notice' || x.kind === 'tb') record(x, 'seen');
-      else if (x.kind === 'sc') later(x, '「' + x.title + '」を承認（実行待ちへ）します', function () { return api('sc_decide', { id: x.id, decision: 'approve' }); }, '承認済み・実行待ちにしました');
       else if (x.kind === 'report') later(x, x.rpt + ' を承認します', function () { return api('report_approve', { rpt: x.rpt, comment: '' }); }, '承認しました');
       else if (x.kind === 'rule') later(x, x.tabName + ' に提案を書きます', function () { return api('rule_proposal_decide', { id: x.id, yes: true }); }, 'ルールのシートに書きました');
-      else if (x.kind === 'post') later(x, '投稿予定を承認します', function () { return api('sp_decide', { id: x.id, decision: 'approve' }); }, '承認済み・実行待ちにしました（Museアプリで一言送ると開始）');
       renderDeck();
       return;
     }
     // いいえ
-    if (x.kind === 'sc') { deck.shift(); later(x, '「' + x.title + '」を却下します', function () { return api('sc_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
-    if (x.kind === 'post') { deck.shift(); later(x, '投稿予定を却下します', function () { return api('sp_decide', { id: x.id, decision: 'reject' }); }, '却下しました'); renderDeck(); return; }
     if (x.kind === 'rule') { deck.shift(); later(x, x.tabName + ' の提案を却下します', function () { return api('rule_proposal_decide', { id: x.id, yes: false }); }, '却下しました（同じ提案は30日出ません）'); renderDeck(); return; }
     // レポート・通知・教科書のいいえ：その画面へ（記録しない）
     closeDeck();

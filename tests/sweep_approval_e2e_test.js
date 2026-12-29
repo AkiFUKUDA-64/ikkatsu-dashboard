@@ -1,12 +1,12 @@
-// 懸賞の回ごと・項目ごとダッシュボード承認（v74・2026-12-26）の実 Chrome CDP E2E 検証
+// Driveフォルダ独立化追随＆懸賞承認UI削除（v78・2026-12-29）の実 Chrome CDP E2E 検証
 // 検証内容：
-//  1. ホーム「あなた待ち」に朝（候補10件［除外1・要注意1含む］＋投稿案1件）・昼（候補3件＋投稿案1件）・夜（機械層停止中の保留投稿案1件）の回ごと承認パネルが表示される
-//  2. 項目ごとの個別却下、通常投稿案の文面編集＋個別承認が動作し、「承認済み・実行待ち」帯表示＋Discord「懸賞」通知1通
-//  3. 朝の回の「この回をすべて承認」→ 確認ダイアログ → 残り候補（除外除く）が一括承認され、Discord通知が1通にまとまる
-//  4. 昼の回でチェック選択→「選択 2件を却下」が動作し、Discord通知は飛ばない
-//  5. 機械層停止中（APPROVAL_STOP）バナーが表示され、停止中に保留提出された夜の投稿案をホーム「あなた待ち」でそのまま承認できる
-//  6. sweep_ready API で承認済み・実行待ち一覧が全件取得でき、機械層再開後の a3Tick() で保留投稿案が機械層へ自動同期される
-//  7. 懸賞タブでも承認済み・実行待ち一覧と「承認を取り消す」が動作し、コンソール/ページエラーゼロ
+//  1. あなた待ち（ホーム）：sc_submit / sp_submit / legacy project:'sweep' があっても懸賞承認項目は一切残らない（当選通知のみ表示）
+//  2. 懸賞タブ：当選日カレンダー（#seSection）のみ表示され、承認UI（#scBox / #swList / #spSection / SweepPosts）が削除されている
+//  3. 応募記録（sw_entry）→ 当選日カレンダー（sw_list）→ 当選確認（sw_ack）が正常動作する（朝11＋昼10＝今日21件）
+//  4. 勉強 > レポート作成：レポート一覧（RPT-001 / RPT-002）がダッシュボードに表示される
+//  5. 教科書読み取り：電磁気学Ⅰの tb_subject_status が従来どおり返り、画面表記が「予想問題/2026秋/...」になっている
+//  6. 勉強 > ノート：3階層サブフォルダの確定稿フォールバック＋授業資料/2026秋/電磁気学Ⅰ参照が正常表示され、旧パス表記が残らない
+//  7. コンソール/ページエラーゼロ
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -15,61 +15,87 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 
 const WEB = path.join(__dirname, '..');
-const API_MOCK = path.join(__dirname, '..', '..', 'ai-tips-collector', 'tests', 'gas_mock.js');
+const API_MOCK = process.env.API_MOCK || path.join(__dirname, '..', '..', 'ai-tips-collector', 'tests', 'gas_mock.js');
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 const M = require(API_MOCK);
-M.setNow(Date.parse('2026-12-26T09:00:00+09:00'));
+M.setNow(Date.parse('2026-12-29T10:00:00+09:00'));
 const SKEY = 'S'.repeat(40);
 M.props.SWEEP_POST_KEY_MUSE = SKEY;
-M.props.DISCORD_WEBHOOK_SWEEP = 'https://FAKE_DISCORD/sweep_e2e';
 const muse = (action, params) => M.post({ action, skey: SKEY, params: params || {} }).data;
 
-// まず machine モード（A4切替済み）を再現
-M.root.createFile('sweep_posts.json', JSON.stringify({ schema: 1, version: 1, updated_at: '2026-12-26T08:00:00+09:00', posts: [], counts: {} }), 'application/json');
-M.ctx.a3Tick();
-assert.strictEqual(M.ctx.apprPostMode_(), 'machine', 'A4 machine モードでテスト開始');
+// 偽フォルダ分離：EP（予想問題/2026秋）・MAT（授業資料/2026秋）・NT（オリジナルノート）・AI（root）
+const epRoot = M.root.createFolder('予想問題_2026秋');
+const matRoot = M.root.createFolder('授業資料_2026秋');
+const ntRoot = M.root.createFolder('オリジナルノート');
+const epEm = epRoot.createFolder('32471_電磁気学Ⅰ');
+epEm.createFile('予想問題_電磁気学Ⅰ.md', '# 予想問題 電磁気学Ⅰ\n', 'text/markdown');
+epEm.createFile('教科書読み取り_電磁気学Ⅰ.json', JSON.stringify({
+  schema: 1,
+  subject: '電磁気学Ⅰ',
+  updated_at: '2026-12-28T12:00:00+09:00',
+  pages: [
+    { key: 'p1', page_number: '1', chapter: '第1章', section: '1.1', body: 'クーロンの法則', figures: [], unreadable: [], job: 'tb1', job_folder: '教科書読み取り/20261228_120000', image: 'pages/p01.jpg', image_file_id: 'img1', transcribed_at: '2026-12-28T12:00:00+09:00' },
+    { key: 'p2', page_number: '2', chapter: '第1章', section: '1.2', body: 'ガウスの定理', figures: [], unreadable: [], job: 'tb1', job_folder: '教科書読み取り/20261228_120000', image: 'pages/p02.jpg', image_file_id: 'img2', transcribed_at: '2026-12-28T12:00:00+09:00' },
+    { key: 'p4', page_number: '4', chapter: '第1章', section: '1.4', body: '電位', figures: [], unreadable: [], job: 'tb1', job_folder: '教科書読み取り/20261228_120000', image: 'pages/p04.jpg', image_file_id: 'img4', transcribed_at: '2026-12-28T12:00:00+09:00' }
+  ]
+}), 'application/json');
+epEm.createFile('教科書読み取り_電磁気学Ⅰ.md', '# 教科書読み取り_電磁気学Ⅰ\n', 'text/markdown');
+matRoot.createFolder('電磁気学Ⅰ');
 
+const ntTerm = ntRoot.createFolder('2026秋');
+const ntEm = ntTerm.createFolder('電磁気学Ⅰ');
+ntEm.createFile('ノート確定稿_電磁気学Ⅰ_部1_2.md', '科目：電磁気学Ⅰ テスト対策 部1（第1〜5回）｜テスト：2027-01-13（水）14:55\n\nまとめ本文', 'text/markdown');
+const schedFile = M.root.createFile('テスト日程表.md', [
+  '# テスト日程表（2026年度秋学期）',
+  '| 科目 | 実施回 | テスト日 | 時刻 | 対策開始 | 状態 | 必要コマ | ノートページ | 部ページの状態 |',
+  '|---|---|---|---|---|---|---|---|---|',
+  '| 電磁気学Ⅰ (6A) | 第14回 | 2027-01-13（水） | 14:55 | 2027-01-06 | 有効 | 6 | 電磁気学 | 完成 |'
+].join('\n'), 'text/markdown');
+
+const origGetFolder = M.ctx.DriveApp.getFolderById;
+const origGetFile = M.ctx.DriveApp.getFileById;
+M.ctx.DriveApp.getFolderById = (id) => {
+  if (id === M.vm.runInContext('EP_FOLDER_ID', M.ctx)) return epRoot;
+  if (id === M.vm.runInContext('MATERIALS_FOLDER_ID', M.ctx)) return matRoot;
+  if (id === M.vm.runInContext('NT_FOLDER_ID', M.ctx)) return ntRoot;
+  return origGetFolder(id);
+};
+M.ctx.DriveApp.getFileById = (id) => {
+  if (id === M.vm.runInContext('NT_SCHEDULE_ID', M.ctx)) return schedFile;
+  return origGetFile(id);
+};
+
+// dashboard_state にレポート一覧・会議待ち・旧 sweep user_actions を仕込む
 M.ctx.__state = () => ({
-  updated_at: '2026-12-26 09:00',
-  user_actions: [],
+  updated_at: '2026-12-29 09:50',
+  user_actions: [
+    { project: 'sweep', label: '旧懸賞承認の通知（出てはいけない）' },
+    { project: 'focus', label: '集中ガードの通常通知' }
+  ],
   meeting_waiting: [],
-  reports: [],
+  reports: [
+    { rpt: 'RPT-001', subject: '物理学実験', theme: '熱の仕事当量', deadline: '2026-12-20', state: '完了', folder_url: 'https://drive.example/rpt1' },
+    { rpt: 'RPT-002', subject: '電磁気学Ⅰ', theme: '静電界レポート', deadline: '2027-01-10', state: 'Claude再作成待ち', folder_url: 'https://drive.example/rpt2' }
+  ],
   report_startable: [],
   sweep: { candidates: [], entries: [] },
   projects: []
 });
 M.vm.runInContext('readState_ = function(){ return __state(); };', M.ctx);
 
-// 朝の回：候補10件（うち1件除外・1件要注意）＋通常投稿案1件
-const morningItems = [];
-for (let i = 1; i <= 9; i++) {
-  morningItems.push({
-    id: 'm_' + i, name: '朝キャンペーン ' + i, prize: 'ギフト券 ' + i + '00円',
-    deadline: '2026-12-30', url: 'https://x.com/test/status/' + i, action: 'フォロー＆RP',
-    verdict: i === 2 ? '要注意' : 'OK', note: i === 2 ? '引用必須' : ''
-  });
-}
-morningItems.push({ id: 'm_ex', name: '朝キャンペーン 除外', deadline: '2026-12-30', url: 'https://x.com/test/status/99', verdict: '除外', note: '対象外' });
-const mSub = muse('sc_submit', { slot: 'morning', date: '2026-12-26', items: morningItems });
-assert.ok(mSub.ok && mSub.addedCount === 10);
-const mPost = muse('sp_submit', { text: 'おはようございます！今日もコツコツ応募します。', slot: 'morning', batch_id: mSub.batchId });
-assert.ok(mPost.ok && !mPost.queued);
+// チャット承認待ちの候補・投稿案を仕込んでも、ダッシュボードのあなた待ちには一切出ないことを確認する
+assert.ok(muse('sc_submit', { slot: 'morning', date: '2026-12-29', items: [
+  { id: 'c_1', name: '候補1', prize: 'ギフト券', deadline: '2026-12-31', url: 'https://x.com/t/status/1', verdict: 'OK' }
+] }).ok);
+assert.ok(muse('sp_submit', { text: 'チャット承認待ちの通常投稿案', slot: 'morning' }).ok);
 
-// 昼の回：候補3件＋通常投稿案1件
-const nSub = muse('sc_submit', { slot: 'noon', date: '2026-12-26', items: [
-  { id: 'n_1', name: '昼キャンペーン 1', prize: 'コーヒー券', deadline: '2026-12-30', url: 'https://x.com/noon/status/1', verdict: 'OK' },
-  { id: 'n_2', name: '昼キャンペーン 2', prize: 'お菓子セット', deadline: '2026-12-30', url: 'https://x.com/noon/status/2', verdict: 'OK' },
-  { id: 'n_3', name: '昼キャンペーン 3', prize: 'ポイント', deadline: '2026-12-30', url: 'https://x.com/noon/status/3', verdict: 'OK' }
-] });
-assert.ok(nSub.ok && nSub.addedCount === 3);
-const nPost = muse('sp_submit', { text: 'お昼休憩！午後のキャンペーンもチェック。', slot: 'noon', batch_id: nSub.batchId });
-assert.ok(nPost.ok);
-
-// 夜の回：機械層自動停止中（APPROVAL_STOP）に通常投稿案を提出 → 保留キューで受け付けられる
-M.setMlStopped(true);
-const nightPost = muse('sp_submit', { text: '夜の通常投稿案（停止中に提出）', slot: 'night', batch_id: '2026-12-26_night' });
-assert.ok(nightPost.ok && nightPost.queued && nightPost.machineStopped, JSON.stringify(nightPost));
+// 応募記録（sw_entry）：朝11件・昼10件（計21件）＋当選1件
+const batch = [];
+for (let k = 1; k <= 11; k++) batch.push({ id: 'x:am-' + k, platform: 'x', name: '朝実績 ' + k, prize: '賞品' + k, applied_at: '2026-12-29T09:15:00+09:00' });
+for (let k = 1; k <= 10; k++) batch.push({ id: 'x:pm-' + k, platform: 'x', name: '昼実績 ' + k, prize: '昼賞品' + k, applied_at: '2026-12-29T13:15:00+09:00' });
+assert.ok(muse('sw_entry', { entries: batch }).ok);
+assert.ok(muse('sw_entry', { id: 'x:won-1', platform: 'x', name: '当選キャンペーン', prize: 'コーヒー券', status: 'won', applied_at: '2026-12-25T10:00:00+09:00' }).ok);
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 
@@ -82,8 +108,7 @@ function startServer() {
         req.on('data', (c) => { body += c; });
         req.on('end', () => {
           try {
-            const parsed = JSON.parse(body);
-            const r = M.post(parsed);
+            const r = M.post(JSON.parse(body));
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(r ? JSON.stringify(r) : '');
           } catch (e) {
@@ -95,7 +120,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v76';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v78';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
@@ -172,144 +197,83 @@ async function launchChrome(url) {
                if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.resolve();`
     });
     await ch.send('Page.navigate', { url: 'http://127.0.0.1:' + port + '/' });
-    await ch.waitFor('document.getElementById("ibSweepPanel") && document.querySelectorAll("#ibSweepPanel .swb-batch").length === 3');
+    await ch.waitFor('document.getElementById("waitBody") && /懸賞に当選：当選キャンペーン/.test(document.getElementById("waitBody").textContent)');
 
-    // 1. 朝・昼・夜の3回＋機械層停止中バナー表示の確認
-    const init = await ch.evalJs(`({
-      batches: [...document.querySelectorAll('#ibSweepPanel .swb-batch')].map(el => ({
-        id: el.dataset.batch,
-        head: el.querySelector('.swb-head').textContent.trim(),
-        cands: el.querySelectorAll('.swb-cand').length,
-        posts: el.querySelectorAll('.swb-post').length
-      })),
-      banner: document.querySelector('#ibSweepPanel .sp-banner') ? document.querySelector('#ibSweepPanel .sp-banner').textContent : '',
-      exApproveDisabled: document.querySelector('[data-swb-cand="approve"][data-id="m_ex"]').disabled
+    // 1. ホーム「あなた待ち」に懸賞承認項目が残らないこと（当選通知と通常通知のみ）
+    const home = await ch.evalJs(`({
+      waitText: document.getElementById('waitBody').textContent,
+      hasSweepPanel: !!document.getElementById('ibSweepPanel'),
+      hasSweepPostsObj: typeof window.SweepPosts !== 'undefined'
     })`);
-    assert.strictEqual(init.batches.length, 3);
-    assert.strictEqual(init.batches.find(b => b.id === mSub.batchId).cands, 10);
-    assert.strictEqual(init.batches.find(b => b.id === mSub.batchId).posts, 1);
-    assert.ok(/APPROVAL_STOP/.test(init.banner), init.banner);
-    assert.strictEqual(init.exApproveDisabled, true, '除外候補の承認ボタンは無効');
-    console.log('  ok  1: ホームあなた待ちに朝・昼・夜の回ごとパネル＆停止中バナー表示');
+    assert.strictEqual(home.hasSweepPanel, false, 'ホームに懸賞承認パネルが無い');
+    assert.strictEqual(home.hasSweepPostsObj, false, 'SweepPosts が読み込まれていない');
+    assert.ok(!/懸賞の応募候補|懸賞の投稿予定|旧懸賞承認/.test(home.waitText), home.waitText);
+    assert.ok(/懸賞に当選：当選キャンペーン/.test(home.waitText), '当選通知は残る');
+    assert.ok(/集中ガードの通常通知/.test(home.waitText), '他の通知は残る');
+    console.log('  ok  1: あなた待ちに懸賞承認項目が残らない（当選通知・他通知のみ）');
 
-    // 2. 項目ごと操作：m_9 を個別却下 → mPost の文面を編集して個別承認
-    const disc0 = M.discordLog.length;
-    await ch.evalJs(`document.querySelector('[data-swb-cand="reject"][data-id="m_9"]').click()`);
-    await ch.waitFor('!document.querySelector(\'[data-cand="m_9"]\')');
-    assert.strictEqual(M.discordLog.length, disc0, '個別却下では通知しない');
-
-    await ch.evalJs(`
-      const ta = document.querySelector('textarea[data-swb-ta="${mPost.id}"]');
-      ta.value = 'おはようございます！今日も元気に懸賞応募します（編集済み）';
-      ta.dispatchEvent(new Event('input'));
-      document.querySelector('[data-swb-post="approve"][data-id="${mPost.id}"]').click();
-    `);
-    await ch.waitFor('!document.querySelector(\'[data-post="' + mPost.id + '"]\') && document.getElementById("ibSweepReadyBar")');
-    assert.strictEqual(M.discordLog.length, disc0 + 1, '投稿案の個別承認で Discord「懸賞」へ1通通知');
-    console.log('  ok  2: 項目ごと却下＆投稿案の文面編集＋個別承認→実行待ち帯＆Discord通知');
-
-    // 3. 回ごと一括承認：朝の回の残り（候補8件、除外1件除く）を一括承認
-    const disc1 = M.discordLog.length;
-    await ch.evalJs(`document.querySelector('[data-swb-batch="approve"][data-batch="${mSub.batchId}"]').click()`);
-    await ch.waitFor('!document.getElementById("confirmBox").classList.contains("hidden")');
-    const cMsg = await ch.evalJs(`document.getElementById("confirmMsg").textContent`);
-    assert.ok(/応募候補: 8件/.test(cMsg), cMsg);
-    await ch.evalJs(`document.getElementById("confirmYes").click()`);
-    await ch.waitFor('/応募候補 8件/.test(document.getElementById("ibSweepReadyBar").textContent)');
-    assert.strictEqual(M.discordLog.length, disc1 + 1, '回ごと一括承認は候補8件でも1通にまとめて通知');
-    assert.ok(/応募候補: 8件/.test(M.discordLog[M.discordLog.length - 1].content));
-    console.log('  ok  3: 朝の回の回ごと一括承認（8件）→ Discord 1通に集約通知');
-
-    // 4. チェック選択操作：昼の回で n_1・n_2 をチェックして「選択 2件を却下」
-    const disc2 = M.discordLog.length;
-    await ch.evalJs(`document.querySelector('input[data-swb-chk="c"][data-id="n_1"]').click()`);
-    await ch.waitFor('document.querySelector(\'[data-swb-sel="reject"][data-batch="' + nSub.batchId + '"]\')');
-    await ch.evalJs(`document.querySelector('input[data-swb-chk="c"][data-id="n_2"]').click()`);
-    await ch.waitFor('/選択 2件を承認/.test(document.querySelector(\'[data-swb-sel="approve"][data-batch="' + nSub.batchId + '"]\').textContent)');
-    await ch.evalJs(`document.querySelector('[data-swb-sel="reject"][data-batch="${nSub.batchId}"]').click()`);
-    await ch.waitFor('!document.getElementById("confirmBox").classList.contains("hidden")');
-    await ch.evalJs(`document.getElementById("confirmYes").click()`);
-    await ch.waitFor('!document.querySelector(\'[data-cand="n_1"]\') && !document.querySelector(\'[data-cand="n_2"]\')');
-    assert.strictEqual(M.discordLog.length, disc2, '選択却下では通知しない');
-    console.log('  ok  4: チェック選択まとめて却下（2件）正常動作');
-
-    // 5. 機械層停止中（APPROVAL_STOP）のまま夜の保留投稿案を承認
-    await ch.evalJs(`document.querySelector('[data-swb-post="approve"][data-id="${nightPost.id}"]').click()`);
-    await ch.waitFor('!document.querySelector(\'[data-post="' + nightPost.id + '"]\') && /投稿案 2件/.test(document.getElementById("ibSweepReadyBar").textContent)');
-    const ready = muse('sweep_ready', {});
-    assert.strictEqual(ready.candidates.length, 8);
-    assert.strictEqual(ready.posts.length, 2);
-    assert.ok(ready.posts.some(p => p.id === mPost.id && /編集済み/.test(p.postText)));
-    assert.ok(ready.posts.some(p => p.id === nightPost.id));
-    console.log('  ok  5: 機械層停止中でも保留投稿案を承認でき、sweep_ready に全実行待ちが反映');
-
-    // 6. 機械層再開 → a3Tick() で保留投稿案＋オーバーレイ承認が機械層へ自動同期
-    M.setMlStopped(false);
-    const tick = M.ctx.a3Tick();
-    assert.ok(tick.ok && tick.a4_queue_flush.synced >= 2 && tick.a4_queue_flush.remaining === 0, JSON.stringify(tick));
-    const mlPosts = M.mlItems('sweep_post');
-    assert.ok(mlPosts.some(p => p.id === mPost.id && p.status === 'approved' && /編集済み/.test(p.final_text)));
-    assert.ok(mlPosts.some(p => p.id === nightPost.id && p.status === 'approved'));
-    console.log('  ok  6: 機械層再開後の a3Tick() で保留投稿案と承認オーバーレイが完全同期');
-
-    // 7. 懸賞タブで実行待ち一覧表示＆「承認を取り消す」＆旧代理応募ボタンの完全削除を確認
+    // 2. 懸賞タブは当選日カレンダー（#seSection）のみ＋今日21件＋当選確認
     await ch.evalJs(`document.querySelector('#menu button[data-page="自動化"][data-tab="sweep"]').click()`);
-    await ch.waitFor('/承認済み・実行待ち（8件）/.test(document.getElementById("scBox").textContent)');
-    const noProxy = await ch.evalJs(`({
-      hasSendChecked: !!document.getElementById('swSendChecked'),
-      hasSendAll: !!document.getElementById('swSendAll'),
-      chkCount: document.querySelectorAll('.swChk').length,
-      retryCount: document.querySelectorAll('.swRetry').length,
-      hasSubmitSweepApprove: typeof window.RUN.submitSweepApprove !== 'undefined'
-    })`);
-    assert.strictEqual(noProxy.hasSendChecked, false, '8: 旧「チェックしたものを代理応募」ボタンが無い');
-    assert.strictEqual(noProxy.hasSendAll, false, '8: 旧「全部を代理応募」ボタンが無い');
-    assert.strictEqual(noProxy.chkCount, 0, '8: 旧代理応募チェックボックスが無い');
-    assert.strictEqual(noProxy.retryCount, 0, '8: 旧もう一度承認（代理応募）ボタンが無い');
-    assert.strictEqual(noProxy.hasSubmitSweepApprove, false, '8: RUN.submitSweepApprove が削除されている');
-    await ch.evalJs(`document.querySelector('#scBox [data-sc-act="cancel"][data-id="m_1"]').click()`);
-    await ch.waitFor('/承認済み・実行待ち（7件）/.test(document.getElementById("scBox").textContent)');
-    assert.strictEqual(muse('sweep_ready', {}).candidates.length, 7);
-    console.log('  ok  7・8: 懸賞タブの実行待ち・取り消し＆旧代理応募ボタン/コードの完全削除を確認');
-
-    // 9. 今日（2026-12-26）の応募数整合性：朝11件・昼10件（計21件）を sw_entry バッチ＋sc_result で記録し画面表示を検証
-    const morningBatch = [];
-    for (let k = 1; k <= 11; k++) {
-      morningBatch.push({ id: 'x:am-' + k, platform: 'x', name: '朝実績 ' + k, prize: '賞品' + k, applied_at: '2026-12-26T10:05:00+09:00' });
-    }
-    assert.ok(muse('sw_entry', { entries: morningBatch }).ok);
-    const noonBatch = [];
-    for (let k = 1; k <= 8; k++) {
-      noonBatch.push({ id: 'x:pm-' + k, platform: 'x', name: '昼実績 ' + k, prize: '昼賞品' + k, applied_at: '2026-12-26T13:30:00+09:00' });
-    }
-    assert.ok(muse('sw_entry', { entries: noonBatch }).ok);
-    // 残り2件は sc_result(done) 経由（昼13:45実行）で自動反映させ、朝11＋昼10＝計21件にする
-    const sr2 = muse('sc_result', { results: [
-      { id: 'm_2', status: 'done', applied_at: '2026-12-26T13:45:00+09:00', result_url: 'https://x.com/me/status/801' },
-      { id: 'm_3', status: 'done', applied_at: '2026-12-26T13:46:00+09:00', result_url: 'https://x.com/me/status/802' }
-    ] });
-    assert.ok(sr2.ok && sr2.recordedEntries === 2, JSON.stringify(sr2));
-
-    await ch.evalJs(`document.getElementById('swReload').click()`);
-    await ch.waitFor('/今日 21件/.test(document.getElementById("seTodayBadge").textContent)');
-    await ch.evalJs(`document.querySelector('#seSection > summary').click()`);
-    await ch.waitFor('/朝 11件/.test(document.getElementById("seList").textContent) && /昼 10件/.test(document.getElementById("seList").textContent)');
-    const countDom = await ch.evalJs(`({
+    await ch.waitFor('document.getElementById("seTodayBadge") && /今日 21件/.test(document.getElementById("seTodayBadge").textContent)');
+    const sweepDom = await ch.evalJs(`({
+      hasScBox: !!document.getElementById('scBox'),
+      hasSwList: !!document.getElementById('swList'),
+      hasSpSection: !!document.getElementById('spSection'),
+      hasSeSection: !!document.getElementById('seSection'),
       badge: document.getElementById('seTodayBadge').textContent,
-      topText: document.querySelector('#seList .se-xtop').textContent,
-      slotsText: document.querySelector('#seList .se-slots').textContent,
-      detailSum: document.querySelector('#seList .se-today summary').textContent,
-      detailRows: document.querySelectorAll('#seList .se-trow').length
+      seText: document.getElementById('seList').textContent
     })`);
-    assert.strictEqual(countDom.badge, '今日 21件');
-    assert.ok(/今日のX応募21件/.test(countDom.topText.replace(/\s+/g, '')), countDom.topText);
-    assert.ok(/朝 11件 ／ 昼 10件 ／ 夜 0件/.test(countDom.slotsText) && /最終記録 12\/26/.test(countDom.slotsText), countDom.slotsText);
-    assert.strictEqual(countDom.detailSum, '今日記録された応募を見る（21件）');
-    assert.strictEqual(countDom.detailRows, 21);
-    console.log('  ok  9: 今日の応募数整合（朝11＋昼10＝21件・内訳・最終記録時刻・明細21件が画面と完全一致）');
+    assert.strictEqual(sweepDom.hasScBox, false);
+    assert.strictEqual(sweepDom.hasSwList, false);
+    assert.strictEqual(sweepDom.hasSpSection, false);
+    assert.strictEqual(sweepDom.hasSeSection, true);
+    assert.strictEqual(sweepDom.badge, '今日 21件');
+    assert.ok(/朝 11件 ／ 昼 10件 ／ 夜 0件/.test(sweepDom.seText), sweepDom.seText);
+    assert.ok(/当選キャンペーン/.test(sweepDom.seText), sweepDom.seText);
+    // 当選を確認
+    await ch.evalJs(`document.querySelector('#seList [data-ack]').click()`);
+    await ch.waitFor('!document.querySelector("#seList [data-ack]")');
+    console.log('  ok  2・3: 懸賞タブは当選日カレンダーのみ表示（今日21件・内訳・当選確認 OK）');
+
+    // 3. 勉強 > レポート作成 にレポート一覧が表示される
+    await ch.evalJs(`document.querySelector('#menu button[data-page="勉強"][data-tab="report"]').click()`);
+    await ch.waitFor('/RPT-002/.test(document.getElementById("rpList").textContent) && /RPT-001/.test(document.getElementById("rpFinished").textContent)');
+    console.log('  ok  4: レポート一覧（RPT-001・RPT-002）がダッシュボードに表示');
+
+    // 4. 教科書読み取りの科目ステータスが電磁気学Ⅰで従来どおり返ること＋画面UI表示＆新パス表記
+    const tbSt = M.call('tb_subject_status', { subject: '電磁気学Ⅰ' });
+    assert.strictEqual(tbSt.exists, true);
+    assert.strictEqual(tbSt.totalEntries, 3);
+    assert.strictEqual(tbSt.numberedCount, 3);
+    assert.strictEqual(tbSt.pageRange, '1-4');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(tbSt.missing)), ['3']);
+    await ch.evalJs(`document.querySelector('#menu button[data-page="勉強"][data-tab="ep"]').click()`);
+    await ch.waitFor('/電磁気学Ⅰ/.test(document.getElementById("epSubject").textContent)');
+    await ch.evalJs(`document.getElementById('tbOpenFromEp').click()`);
+    await ch.waitFor('!document.getElementById("tbView").classList.contains("hidden") && document.querySelector("#tbSubject option[value=\'電磁気学Ⅰ\']")');
+    await ch.evalJs(`const s = document.getElementById('tbSubject'); s.value = '電磁気学Ⅰ'; s.dispatchEvent(new Event('change'));`);
+    await ch.waitFor('!document.getElementById("tbPatchCard").classList.contains("hidden") && /p\\.1〜p\\.4/.test(document.getElementById("tbPatchSummary").textContent)');
+    const tbUi = await ch.evalJs(`({
+      summary: document.getElementById('tbPatchSummary').textContent,
+      missing: document.getElementById('tbPatchMissing').textContent,
+      epText: document.getElementById('epTab').textContent
+    })`);
+    assert.ok(/p\.1〜p\.4/.test(tbUi.summary) && /欠け 1ページ/.test(tbUi.summary), tbUi.summary);
+    assert.ok(/p\.3/.test(tbUi.missing), tbUi.missing);
+    assert.ok(!/AI管理\/予想問題/.test(tbUi.epText), '旧パス表記なし');
+    await ch.evalJs(`document.getElementById('tbBack').click()`);
+    console.log('  ok  5: 教科書読み取りの科目ステータス（電磁気学Ⅰ・1-4・欠けp.3）＆画面表示 OK');
+
+    // 5. 勉強 > ノート で3階層確定稿フォールバックが表示されること
+    await ch.evalJs(`document.querySelector('#menu button[data-page="勉強"][data-tab="note"]').click()`);
+    await ch.waitFor('/電磁気学Ⅰ/.test(document.getElementById("ntStudyBody").textContent)');
+    const noteText = await ch.evalJs(`document.getElementById('ntStudyBody').textContent`);
+    assert.ok(/電磁気学Ⅰ/.test(noteText) && /確定稿あり/.test(noteText) && /確定稿を開く/.test(noteText), noteText);
+    assert.ok(!/AI管理\/オリジナルノート/.test(noteText), '旧パス表記なし');
+    console.log('  ok  6: ノート画面でサブフォルダ確定稿フォールバック＆新パス表記 OK');
 
     assert.deepStrictEqual(ch.pageErrors, [], 'ページエラーゼロ: ' + ch.pageErrors.join('\n'));
-    console.log('\nsweep_approval_e2e_test 完了（全項目 OK）');
+    console.log('\nsweep_approval_e2e_test (v78) 完了（全項目 OK）');
   } finally {
     await ch.close();
     server.close();

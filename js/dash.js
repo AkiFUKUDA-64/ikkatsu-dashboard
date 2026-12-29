@@ -153,7 +153,7 @@ document.getElementById('epSend').onclick = function () {
       if (r.ok) {
         out.className = 'ok';
         out.textContent = '受け付けました: ' + r.subject + '（' + (r.mode === 'api' ? 'APIで即作成' : '高品質・モニター方式') +
-          '）。完成すると Drive の「AI管理/予想問題」フォルダに保存されます。';
+          '）。完成すると Drive の「予想問題/2026秋」フォルダに保存されます。';
       } else {
         out.className = 'error'; out.textContent = r.error;
       }
@@ -1587,222 +1587,17 @@ document.querySelectorAll('#autoTabs button').forEach(function (b) {
   };
 });
 
-// ---- 自動化：懸賞 ----
-var swCands = [];
-var SW_LABEL = { ok: 'OK', warn: '要注意', ex: '除外', none: '−' };
-var SW_STATUS = { applied: '応募済み', pending: '応募待ち', won: '当選', lost: '落選', failed: '失敗' };
+// ---- 自動化：懸賞（当選日カレンダー・応募状況のみ。承認はチャット承認へ移行） ----
 function shortDate(s) {
   var m = String(s || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}:\d{2}))?/);
   return m ? (+m[2]) + '/' + (+m[3]) + (m[4] ? ' ' + m[4] : '') : String(s || '');
 }
 
-var scData = null, scBusy = false;
 function loadSweep(force) {
-  if (window.SweepPosts) SweepPosts.load();   // 投稿予定（js/sweepposts.js）
-  if (window.SweepEntries) SweepEntries.load();   // 応募状況（js/sweepentries.js）
-  loadSweepCandidates();
-  var sum = document.getElementById('swSummary');
-  setMsg(sum, 'muted', '読み込み中…');
-  RUN.withForce(force === true)
-    .withSuccessHandler(renderSweep)
-    .withFailureHandler(function (err) {
-      setMsg(sum, 'error', '読み込みに失敗しました: ' + err.message);
-      document.getElementById('swCount').textContent = '!';
-    })
-    .getSweep();
+  if (window.SweepEntries) SweepEntries.load(force === true);   // 当選日カレンダー・応募状況（js/sweepentries.js）
 }
-document.getElementById('swReload').onclick = function () { loadSweep(true); };
-
-function updateSweepHeaderCount() {
-  var cnt = document.getElementById('swCount');
-  if (!cnt) return;
-  var sheetN = (swCands || []).filter(function (c) { return c.kind !== 'ex'; }).length;
-  var scN = scData && scData.pending ? scData.pending.filter(function (c) { return c.kind !== 'ex'; }).length : 0;
-  var total = sheetN + scN;
-  cnt.textContent = total + '件';
-  cnt.classList.toggle('zero', total === 0);
-}
-
-function loadSweepCandidates() {
-  var box = document.getElementById('scBox');
-  if (!box) return;
-  api('sc_list', {}).then(function (d) {
-    scData = d;
-    renderSweepCandidates();
-    updateSweepHeaderCount();
-  }, function (err) {
-    if (err && err.auth) return;
-    box.innerHTML = '<div class="error" style="font-size:13px;margin:8px 0">懸賞候補を読み込めませんでした: ' + esc(err.message) + '</div>';
-  });
-}
-
-function renderSweepCandidates() {
-  var box = document.getElementById('scBox');
-  if (!box || !scData) return;
-  var pend = scData.pending || [], appr = scData.approved || [], run = scData.running || [], hist = scData.history || [];
-  if (!pend.length && !appr.length && !run.length && !hist.length) { box.innerHTML = ''; syncSweepEmptyNote(); return; }
-  var ST_LBL = { done: '応募済み', failed: '応募失敗', rejected: '却下' };
-  var h = '<div class="sc-wrap">';
-  if (pend.length) {
-    h += '<div class="subhead" style="margin-top:8px">承認待ち（Muse提出 ' + pend.length + '件）</div>';
-    (scData.batches || []).forEach(function (b) {
-      var approvable = (b.candidates || []).filter(function (c) { return c.kind !== 'ex'; });
-      h += '<details class="swb-batch" open><summary class="swb-head"><span class="swb-bname">' + esc(b.label) + '</span><span class="swb-bcnt">候補 ' + b.candidates.length + '件</span></summary><div class="swb-body">';
-      h += '<div class="swb-batch-act">' +
-        '<button type="button" class="btn small" data-sc-batch="approve" data-batch="' + esc(b.batchId) + '"' + (scBusy || !approvable.length ? ' disabled' : '') + '>この回をすべて承認</button>' +
-        '<button type="button" class="btn secondary small" data-sc-batch="reject" data-batch="' + esc(b.batchId) + '"' + (scBusy ? ' disabled' : '') + '>この回をすべて却下</button></div>';
-      b.candidates.forEach(function (c) {
-        var meta = [];
-        if (c.prize) meta.push('賞品: ' + c.prize);
-        if (c.deadline) meta.push('締切: ' + c.deadline);
-        if (c.action) meta.push(c.action);
-        h += '<div class="swb-item swb-cand ' + esc(c.kind) + '"><div class="swb-ctop">' +
-          (c.url ? '<a class="swb-cname" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.name) + '</a>' : '<span class="swb-cname">' + esc(c.name) + '</span>') +
-          '<span class="badge ' + esc(c.kind) + '">' + esc(c.verdict || 'OK') + '</span></div>' +
-          (meta.length ? '<div class="swb-cmeta muted">' + esc(meta.join(' ・ ')) + '</div>' : '') +
-          (c.note ? '<div class="swb-cnote">' + esc(c.note) + '</div>' : '') +
-          '<div class="swb-ibtns">' +
-            '<button type="button" class="btn small" data-sc-act="approve" data-id="' + esc(c.id) + '"' + (scBusy || c.kind === 'ex' ? ' disabled' : '') + '>承認</button>' +
-            '<button type="button" class="btn secondary small" data-sc-act="reject" data-id="' + esc(c.id) + '"' + (scBusy ? ' disabled' : '') + '>却下</button>' +
-          '</div></div>';
-      });
-      h += '</div></details>';
-    });
-  }
-  if (appr.length) {
-    h += '<div class="subhead">承認済み・実行待ち（' + appr.length + '件）</div>' +
-      '<div class="muted sp-note">自動では開始されません。Museアプリを開いて懸賞チャットで一言送ると実行が始まります。</div>';
-    appr.forEach(function (c) {
-      h += '<div class="swb-item swb-ready-item"><div class="swb-ctop">' +
-        (c.url ? '<a class="swb-cname" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">' + esc(c.name) + '</a>' : '<span class="swb-cname">' + esc(c.name) + '</span>') +
-        '<span class="badge pending">実行待ち</span></div>' +
-        '<div class="swb-cmeta muted">' + esc(c.batchLabel) + (c.prize ? '・' + esc(c.prize) : '') + (c.deadline ? '・締切 ' + esc(c.deadline) : '') + '</div>' +
-        '<div class="swb-ibtns"><button type="button" class="btn secondary small" data-sc-act="cancel" data-id="' + esc(c.id) + '"' + (scBusy ? ' disabled' : '') + '>承認を取り消す</button></div></div>';
-    });
-  }
-  if (run.length) {
-    h += '<div class="subhead">実行中（' + run.length + '件）</div>';
-    run.forEach(function (c) {
-      h += '<div class="swb-item"><div class="swb-ctop"><span class="swb-cname">' + esc(c.name) + '</span><span class="badge ok">実行中</span></div>' +
-        '<div class="swb-cmeta muted">' + esc(c.batchLabel) + '</div></div>';
-    });
-  }
-  if (hist.length) {
-    h += '<details class="sp-hist"><summary>懸賞候補の最近の結果（' + hist.length + '件）</summary>' + hist.map(function (c) {
-      return '<div class="entry"><div class="top"><span class="cn">' + esc(c.name) + '</span><span class="badge ' + (c.status === 'done' ? 'ok' : c.status === 'failed' ? 'late' : '') + '">' + esc(ST_LBL[c.status] || c.status) + '</span></div>' +
-        '<div class="cs">' + esc(c.batchLabel) + (c.resultNote ? '・' + esc(c.resultNote) : '') + '</div></div>';
-    }).join('') + '</details>';
-  }
-  h += '</div>';
-  box.innerHTML = h;
-  var out = document.getElementById('swResult');
-  box.querySelectorAll('[data-sc-act]').forEach(function (b) {
-    b.onclick = function () {
-      if (scBusy) return;
-      var id = b.dataset.id, dec = b.dataset.scAct;
-      scBusy = true; renderSweepCandidates();
-      setMsg(out, 'muted', '送信中…');
-      api('sc_decide', { id: id, decision: dec }).then(function (r) {
-        scBusy = false;
-        if (!r || !r.ok) throw new Error((r && r.error) || '処理できませんでした');
-        var msg = dec === 'approve'
-          ? '承認済み・実行待ちにしました' + (r.notify && r.notify.sent ? '（Discord「懸賞」へ通知しました）' : '')
-          : dec === 'cancel' ? '承認を取り消しました' : '却下しました';
-        setMsg(out, 'ok', msg);
-        loadSweepCandidates();
-        if (window.Inbox && Inbox.load) Inbox.load();
-      }).catch(function (err) {
-        scBusy = false; setMsg(out, 'error', err.message); loadSweepCandidates();
-      });
-    };
-  });
-  box.querySelectorAll('[data-sc-batch]').forEach(function (b) {
-    b.onclick = function () {
-      if (scBusy) return;
-      var bid = b.dataset.batch, dec = b.dataset.scBatch;
-      var grp = (scData.batches || []).filter(function (x) { return x.batchId === bid; })[0];
-      if (!grp) return;
-      var ids = grp.candidates.filter(function (c) { return dec === 'reject' || c.kind !== 'ex'; }).map(function (c) { return c.id; });
-      if (!ids.length) return;
-      askConfirm(grp.label + ' の懸賞候補 ' + ids.length + '件をまとめて' + (dec === 'approve' ? '承認（実行待ちへ）' : '却下') + 'します。\n\nよいですか？',
-        dec === 'approve' ? 'まとめて承認' : 'まとめて却下', function () {
-          scBusy = true; renderSweepCandidates();
-          setMsg(out, 'muted', '送信中…');
-          api('sc_decide', { ids: ids, decision: dec }).then(function (r) {
-            scBusy = false;
-            if (!r || !r.ok) throw new Error((r && r.error) || '処理できませんでした');
-            setMsg(out, 'ok', grp.label + '：' + (r.updatedCount || 0) + '件を' + (dec === 'approve' ? '承認済み・実行待ちにしました' + (r.notify && r.notify.sent ? '（Discord「懸賞」へ通知しました）' : '') : '却下しました'));
-            loadSweepCandidates();
-            if (window.Inbox && Inbox.load) Inbox.load();
-          }).catch(function (err) {
-            scBusy = false; setMsg(out, 'error', err.message); loadSweepCandidates();
-          });
-        });
-    };
-  });
-  syncSweepEmptyNote();
-}
-
-// 旧来の代理応募ボタン・再承認機能は v75 で廃止（承認＋実行待ちは scBox / あなた待ち に一本化）。
-// 旧応募キュー（dashboard_state.sweep）に候補が残っている場合のみ閲覧表示する。
-var SW_AP_CLASS = { waiting: 'pending', applied: 'ok', notApplied: 'late', failed: 'late', unknown: '' };
-var swLastData = null;
-
-function syncSweepEmptyNote() {
-  var listEl = document.getElementById('swList');
-  if (!listEl || !swLastData) return;
-  var hasSc = !!(scData && ((scData.pending && scData.pending.length) || (scData.approved && scData.approved.length) || (scData.running && scData.running.length)));
-  var live = (swCands || []).filter(function (c) { return c.kind !== 'ex'; });
-  var ex = (swCands || []).filter(function (c) { return c.kind === 'ex'; });
-  if (!live.length && !ex.length && !swLastData.approvalsError && !(swLastData.approvalsRecent && swLastData.approvalsRecent.length)) {
-    listEl.innerHTML = hasSc ? '' : '<p class="muted" style="margin:8px 0 0">いま応募候補はありません</p>';
-  }
-}
-
-function renderSweep(r) {
-  swLastData = r;
-  swCands = r.candidates || [];
-  var swAp = r.approvals || {};
-  var live = swCands.filter(function (c) { return c.kind !== 'ex'; });
-  var ex = swCands.filter(function (c) { return c.kind === 'ex'; });
-  updateSweepHeaderCount();
-  document.getElementById('swSummary').textContent = r.checkedAt + ' 時点（状態ファイル更新: ' + (r.updatedAt || '不明') + '）';
-
-  function row(c) {
-    var st = (c.id && swAp[c.id]) || null;
-    var meta = [];
-    meta.push('締切 ' + (c.deadline ? shortDate(c.deadline) : '不明'));
-    if (c.prize) meta.push('賞品 ' + c.prize);
-    if (c.announceText) meta.push('発表：' + c.announceText);
-    return '<div class="cand ' + c.kind + '">' +
-      '<div class="body"><div class="top" style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
-      '<span class="cn">' + esc(c.name || '（案件名なし）') + '</span>' +
-      '<span class="badge ' + c.kind + '">' + esc(c.verdict || SW_LABEL[c.kind]) + '</span></div>' +
-      '<div class="cs">' + esc(meta.join(' ・ ')) + '</div>' +
-      (c.note ? '<div class="ai">AI: ' + esc(c.note) + '</div>' : '') +
-      (c.url ? '<div class="cs"><a href="' + esc(c.url) + '" target="_blank" rel="noopener">応募ページを開く</a></div>' : '') +
-      (st ? '<div class="swap"><span class="badge ' + (SW_AP_CLASS[st.state] || '') + '">' + esc(st.label) + '</span>' +
-        (st.note ? ' <span class="cs">' + esc(st.note) + '</span>' : '') +
-        (st.state === 'waiting' ? ' <span class="cs">（' + esc(shortDate(st.requestedAt)) + ' 承認）</span>' : '') + '</div>' : '') +
-      '</div></div>';
-  }
-  var html = live.length ? '<div class="subhead">応募キュー（閲覧用 ' + live.length + '件）</div>' + live.map(row).join('') : '';
-  if (ex.length) {
-    html += '<div class="subhead">除外（' + ex.length + '件）</div>' + ex.map(row).join('');
-  }
-  if (r.approvalsError) html += '<p class="error" style="font-size:13px">' + esc(r.approvalsError) + '</p>';
-  var inList = {};
-  swCands.forEach(function (c) { if (c.id) inList[c.id] = true; });
-  var past = (r.approvalsRecent || []).filter(function (x) { return !inList[x.id]; });
-  if (past.length) {
-    html += '<div class="subhead">最近の承認の結果（14日・キューから外れたもの）</div>' + past.map(function (x) {
-      return '<div class="entry"><div class="top"><span class="cn">' + esc(x.name || x.id) + '</span><span class="badge ' + (SW_AP_CLASS[x.state] || '') + '">' + esc(x.label) + '</span></div>' +
-        '<div class="cs">' + esc(shortDate(x.at)) + (x.note ? '<br>' + esc(x.note) : '') + '</div></div>';
-    }).join('');
-  }
-  document.getElementById('swList').innerHTML = html;
-  syncSweepEmptyNote();
-}
+var seReloadBtn = document.getElementById('seReload');
+if (seReloadBtn) seReloadBtn.onclick = function () { loadSweep(true); };
 
 // ---- 自動化 > ルール：スプレッドシート「ルール」（旧名「除外ルール」。タブ名は据え置き） ----
 // 書き込みはサーバー側で「読み直し→中身で行を探す→1行だけなら書く」。終わったら読み直して描き直す。

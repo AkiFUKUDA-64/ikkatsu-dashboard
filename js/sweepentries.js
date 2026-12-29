@@ -60,10 +60,10 @@
     return { cal: cal, wait: wait, hidden: hidden, today: today };
   }
 
-  function load() {
+  function load(force) {
     var box = $('seList');
     if (!box) return;
-    api('sw_list', {}).then(function (d) { data = d; draw(); }, function (err) {
+    api('sw_list', {}, { force: force === true }).then(function (d) { data = d; draw(); }, function (err) {
       if (err.auth) return;
       box.className = 'error'; box.textContent = '応募状況を読み込めませんでした: ' + err.message;
     });

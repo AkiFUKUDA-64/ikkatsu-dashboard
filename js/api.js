@@ -11,9 +11,6 @@
   var FRESH_MS = 45000;   // これより新しい結果は取り直さない（全画面まとめ読みの直後など）
   // 書き込みが成功したら、関係する読み込みの前回分を捨てる（古い表示が一瞬戻らないように）
   var INVALIDATES = {
-    sc_decide: ['sweep', 'user_actions', 'bundle'],
-    sp_decide: ['sweep', 'user_actions', 'bundle'],
-    sweep_batch_decide: ['sweep', 'user_actions', 'bundle'],
     rule_proposal_decide: ['guard'],
     meeting_decide: ['meetings', 'user_actions', 'bundle'],
     meeting_propose: ['meetings', 'user_actions', 'bundle'],
@@ -34,7 +31,7 @@
     guard_ep_set: ['guard'], guard_ep_add: ['guard'], guard_aikw_set: ['guard'], guard_aikw_add: ['guard'], guard_aikw_edit: ['guard'],
     note_study: ['notes', 'exam_subjects'], note_grad: ['notes'], note_cancel: ['notes']
   };
-  var CACHEABLE = { user_actions: 1, automations: 1, sweep: 1, meetings: 1, exam_subjects: 1, grad_records: 1, grades: 1, reports: 1, grad_dev: 1, guard: 1, bundle: 1, notes: 1 };
+  var CACHEABLE = { user_actions: 1, automations: 1, meetings: 1, exam_subjects: 1, grad_records: 1, grades: 1, reports: 1, grad_dev: 1, guard: 1, bundle: 1, notes: 1 };
 
   var DataCache = {
     key: function (action, params) {
@@ -135,7 +132,7 @@
   // 読み込み系：前回の結果があればすぐ f を呼び（同期）、裏で取り直して違っていればもう一度 f を呼ぶ。
   // .withForce(true) を付けると前回の結果を使わず、サーバー側の覚えも使わずに読み直す（「更新」ボタン）。
   var FN_ACTION = {
-    getUserActions: 'user_actions', getAutomations: 'automations', getSweep: 'sweep', getMeetings: 'meetings',
+    getUserActions: 'user_actions', getAutomations: 'automations', getMeetings: 'meetings',
     getExamSubjects: 'exam_subjects', getGradRecords: 'grad_records', gradRecordAdd: 'grad_record_add', gradRecordEdit: 'grad_record_edit', gradRecordDelete: 'grad_record_delete', getGrades: 'grades', getReports: 'reports', getGradDev: 'grad_dev', getGuard: 'guard',
     getBundle: 'bundle',
     submitMeetingDecide: 'meeting_decide',

@@ -5,7 +5,7 @@
 //  3. 振り分け：☰メニュー項目・#routePage・window.Route が存在しない。
 //  4. 成績：「累積GPA」は表示のまま、「卒業までの進捗」「区分別の単位」は初期表示で畳まれ（open=false）、クリックで展開できる。
 //  5. 教科書読み取りの自動再試行：HTTP 503 一時エラー時は「自動再試行待ち」表示（トップのあなた待ちには出ない）→ 上限3回失敗後に最終失敗としてトップに表示。
-//  6. あなた待ちの一本化：会議判断待ち・レポート承認/添付待ち・ルール提案・懸賞（応募候補/投稿予定/当選）・教科書差し込み失敗・運用台帳異常・AI活用がトップに集約され、タップで該当画面へ遷移。カメラは残存。懸賞タブは承認カードが上、「応募中」は下に畳み（当選ありなら自動展開）。
+//  6. あなた待ちの一本化：会議判断待ち・レポート承認/添付待ち・ルール提案・懸賞当選・教科書差し込み失敗・運用台帳異常・AI活用がトップに集約され、タップで該当画面へ遷移。懸賞の候補/投稿承認はチャット承認へ戻したためトップに出ず、懸賞タブは当選日カレンダーのみ表示。カメラは残存。
 //  7. 運用台帳：正常時はトップに一切表示せず（0件・バッジ非表示）、台帳画面も「異常はありません」＋全件折りたたみ。異常時のみトップに掲出し、台帳画面で異常項目のみ展開＋正常項目折りたたみ。
 'use strict';
 const http = require('http');
@@ -16,7 +16,7 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 
 const WEB = path.join(__dirname, '..');
-const API_MOCK = path.join(__dirname, '..', '..', 'ai-tips-collector', 'tests', 'gas_mock.js');
+const API_MOCK = process.env.API_MOCK || path.join(__dirname, '..', '..', 'ai-tips-collector', 'tests', 'gas_mock.js');
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 const M = require(API_MOCK);
@@ -177,7 +177,7 @@ function startServer() {
       }
       if (u.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end("var RULES_LABEL='ルール';var APP_VERSION='v76';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
+        res.end("var RULES_LABEL='ルール';var APP_VERSION='v78';window.APP_CONFIG={API_URL:'/__api',CLIENT_ID:'fake'};\n");
         return;
       }
       const rel = decodeURIComponent(u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, ''));
@@ -279,6 +279,8 @@ async function launchChrome(url) {
       hasRoutePage: !!document.getElementById('routePage'),
       hasRouteGlobal: typeof window.Route !== 'undefined',
       hasMdViewGlobal: typeof window.MdView !== 'undefined',
+      hasSweepPostsGlobal: typeof window.SweepPosts !== 'undefined',
+      hasIbSweepPanel: !!document.getElementById('ibSweepPanel'),
       hasCamBtn: !!document.getElementById('camOpen'),
       hasTbOpenBtn: !!document.getElementById('tbOpen'),
       ledgerBadgeHidden: document.getElementById('menuLedgerBadge').classList.contains('hidden'),
@@ -293,18 +295,19 @@ async function launchChrome(url) {
     assert.strictEqual(domCheck.hasRoutePage, false, '3: 振り分けページが無い');
     assert.strictEqual(domCheck.hasRouteGlobal, false, '3: route.js は読み込まれていない');
     assert.strictEqual(domCheck.hasMdViewGlobal, false, '2: mdview.js は読み込まれていない');
+    assert.strictEqual(domCheck.hasSweepPostsGlobal, false, '6: sweepposts.js は読み込まれていない');
+    assert.strictEqual(domCheck.hasIbSweepPanel, false, '6: 懸賞承認パネルはトップに出ない');
     assert.strictEqual(domCheck.hasCamBtn, true, 'カメラボタンは残っている');
     assert.strictEqual(domCheck.hasTbOpenBtn, true, '動画（教科書の読み取り）ボタンは残っている');
     assert.strictEqual(domCheck.ledgerBadgeHidden, true, '7: 正常時は台帳メニューバッジ非表示');
     assert.ok(!/運用台帳/.test(domCheck.waitText), '7: 正常時はトップに運用台帳を出さない: ' + domCheck.waitText);
     assert.ok(!/教科書差し込み失敗/.test(domCheck.waitText), '5: 自動再試行待ち中はトップあなた待ちに出さない: ' + domCheck.waitText);
-    // 6: 承認・判断待ち・添付待ち・懸賞がトップあなた待ちに集約されている
+    // 6: 承認・判断待ち・添付待ちがトップあなた待ちに集約され、懸賞承認項目は出ない
     assert.ok(domCheck.waitRows.some(r => /会議 #070/.test(r)), '6: 会議判断待ちがトップに集約: ' + JSON.stringify(domCheck.waitRows));
     assert.ok(domCheck.waitRows.some(r => /RPT-020.*承認/.test(r)), '6: レポート承認がトップに集約');
     assert.ok(domCheck.waitRows.some(r => /RPT-021.*添付待ち/.test(r)), '6: レポート添付待ちがトップに集約');
-    assert.ok(domCheck.waitRows.some(r => /投稿予定 1件/.test(r)), '6: 投稿予定がトップに集約');
-    assert.ok(domCheck.waitRows.some(r => /懸賞の応募候補 1件/.test(r)), '6: 懸賞応募候補がトップに集約');
-    console.log('  ok  1・2・3・5(再試行待ち非通知)・6(トップ集約)・7(台帳正常時非表示)');
+    assert.ok(!domCheck.waitRows.some(r => /投稿予定|懸賞の応募候補/.test(r)), '6: 懸賞承認項目はあなた待ちに出ない: ' + JSON.stringify(domCheck.waitRows));
+    console.log('  ok  1・2・3・5(再試行待ち非通知)・6(トップ集約・懸賞承認除外)・7(台帳正常時非表示)');
 
     // === 検証 4: 成績タブ（累積GPA表示・進捗と区分別は初期折りたたみ） ===
     await ch.evalJs(`document.querySelector('#menu button[data-page="勉強"][data-tab="grade"]').click()`);
@@ -356,18 +359,20 @@ async function launchChrome(url) {
     await ch.evalJs(`document.getElementById('aitBundleNo').click();`);
     console.log('  ok  1: AI活用（1枚下書き削除・まとめて会議に出す確認モーダル正常動作）');
 
-    // === 検証 6: 懸賞タブのカード並び＆応募中折りたたみ（当選なし→畳み） ===
+    // === 検証 6: 懸賞タブは当選日カレンダー表示のみ（承認カードは削除済み） ===
     await ch.evalJs(`document.querySelector('#menu button[data-page="自動化"][data-tab="sweep"]').click()`);
-    await ch.waitFor('document.querySelector("#swList .cand")');
+    await ch.waitFor('document.querySelector("#seList .se-cal")');
     const sweepOrder = await ch.evalJs(`({
-      order: [...document.getElementById('sweepTab').children].map(el => el.id || (el.querySelector('h2') && el.querySelector('h2').textContent.slice(0,4))),
+      order: [...document.getElementById('sweepTab').children].map(el => el.id),
       seTag: document.getElementById('seSection').tagName,
-      seOpen: document.getElementById('seSection').open
+      hasScBox: !!document.getElementById('scBox'),
+      hasSpSection: !!document.getElementById('spSection')
     })`);
-    assert.deepStrictEqual(sweepOrder.order, ['応募候補', 'spSection', 'seSection'], '6: 承認カード（応募候補・投稿予定）が上、応募中が下');
-    assert.strictEqual(sweepOrder.seTag, 'DETAILS');
-    assert.strictEqual(sweepOrder.seOpen, false, '6: 当選未確認が無いときは応募中が畳まれている');
-    console.log('  ok  6: 懸賞タブ（承認カードを上・応募中を下に畳み）');
+    assert.deepStrictEqual(sweepOrder.order, ['seSection'], '6: 懸賞タブは当選日カレンダー（seSection）のみ');
+    assert.strictEqual(sweepOrder.seTag, 'SECTION');
+    assert.strictEqual(sweepOrder.hasScBox, false);
+    assert.strictEqual(sweepOrder.hasSpSection, false);
+    console.log('  ok  6: 懸賞タブ（承認カード削除・当選日カレンダー表示のみ）');
 
     // === 検証 7 (正常時): 運用台帳画面は「異常はありません」＋全件折りたたみ ===
     await ch.evalJs(`document.querySelector('#menu button[data-page="運用台帳"]').click()`);
@@ -423,13 +428,13 @@ async function launchChrome(url) {
     assert.ok(/食い違い/.test(ledgerAb.extraText));
     console.log('  ok  5・6・7: 自動再試行上限後の失敗集約＆運用台帳異常時のトップ表示・画面展開ジャンプ');
 
-    // === 検証 6: 当選があるときは懸賞「応募中」が自動で開く ===
+    // === 検証 6: 当選があるときは懸賞タブの当選日カレンダーへジャンプして確認できる ===
     M.post({ action: 'sw_entry', skey: M.props.SWEEP_POST_KEY_MUSE, params: { id: 'x:win1', platform: 'x', name: '偽当選懸賞', prize: 'ギフト券', status: 'won' } });
     await ch.evalJs(`document.getElementById('menuHome').click();`);
     await ch.waitFor('/懸賞に当選：偽当選懸賞/.test(document.getElementById("waitBody").textContent)');
     await ch.evalJs(`[...document.querySelectorAll('#waitBody .wait-go')].find(b => /懸賞に当選/.test(b.textContent)).click()`);
-    await ch.waitFor('!document.getElementById("sweepTab").classList.contains("hidden") && document.getElementById("seSection").open && /偽当選懸賞/.test(document.getElementById("seList").textContent)');
-    console.log('  ok  6: 懸賞当選時は「応募中」が自動で開いて確認できる');
+    await ch.waitFor('!document.getElementById("sweepTab").classList.contains("hidden") && /偽当選懸賞/.test(document.getElementById("seList").textContent)');
+    console.log('  ok  6: 懸賞当選時は当選日カレンダーへジャンプして確認できる');
 
     // === 検証 8 (v71): 教科書失敗行の手動「既読」・戻す・対象ページ取り込みによる自動消去 ===
     await ch.evalJs(`document.getElementById('menuHome').click();`);

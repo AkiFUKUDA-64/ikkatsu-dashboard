@@ -1525,7 +1525,7 @@
       return '<div class="tb-job" data-job="' + e(j.id) + '"><div class="top"><b>' + e(j.subject) + '</b><span class="badge ' + (STAGE_CLASS[j.stage] || '') + '">' + e(j.stage) + '</span></div>' +
         '<div class="muted">' + e(hm(j.createdAt)) + metaStr + '　' + nums + (j.error ? '<br><span class="error">' + e(j.error) + '</span>' : '') + '</div>' + jobActHtml(j) + fails +
         '<div class="tb-diagrec" data-job="' + e(j.id) + '"><button type="button" class="btn secondary small" data-act="diag">診断を見る</button><div class="tb-diagrec-body hidden"></div></div></div>';
-    }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点・新しい' + shown.length + '件。書き起こしたものは 予想問題/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
+    }).join('') + '<div class="muted tb-checked">' + e(r.checkedAt) + ' 時点・新しい' + shown.length + '件。書き起こしたものは 予想問題/2026秋/科目フォルダ/教科書読み取り_科目.md にまとまります</div>';
   }
   /** 失敗した写真の一覧（failedDetail があればそれ。ページ番号 pageNumber が分かっていれば付いてくる） */
   function failList(j) {
