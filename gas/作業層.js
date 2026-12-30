@@ -616,26 +616,28 @@ function wkDetectPii_(text) {
   if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(s)) return 'メールアドレス';
 
   // 3. 電話番号（+81 / ハイフン・空白区切り10〜11桁 / 連続10〜11桁）
+  // 桁数不一致時は一致位置の1文字後ろから再探索し、「2026-01-05 090-1234-5678」等の日付直後の番号見逃しを防ぐ
   if (/\+81[\s-]?(?:\(0\))?[\s-]?\d{1,4}[\s-]?\d{1,4}[\s-]?\d{3,4}/.test(s)) return '電話番号(+81)';
   var sepPhoneRe = /(?:^|[^\d])(0\d{1,4}[\s-]\d{1,4}[\s-]\d{3,4})(?=$|[^\d])/g;
   var pm;
   while ((pm = sepPhoneRe.exec(s)) !== null) {
     var digits = pm[1].replace(/\D/g, '');
     if (digits.length === 10 || digits.length === 11) return '電話番号';
+    sepPhoneRe.lastIndex = pm.index + 1;
   }
   if (/(?:^|[^\d])0(?:[789]0\d{8}|[1-9]\d{8,9})(?:$|[^\d])/.test(s)) return '電話番号';
 
   // 4. 郵便番号・住所
   if (/〒\s*\d{3}-?\d{4}/.test(s)) return '郵便番号・住所';
   // 都道府県あり住所（「東京都渋谷区の天気」は除外し町名＋番地/丁目まで含む具体住所を検知）
-  if (/(?:東京都|北海道|(?:京都|大阪)府|[\u4e00-\u9fff]{2,3}県)[\u4e00-\u9fff\u3040-\u30ff]{1,10}(?:市(?:[\u4e00-\u9fff\u3040-\u30ff]{1,6}区)?|区|町|村)(?![のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff]{1,12}(?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％])|\d+番地?)/.test(s)) {
+  if (/(?:東京都|北海道|(?:京都|大阪)府|[\u4e00-\u9fff]{2,3}県)[\u4e00-\u9fff\u3040-\u30ff]{1,10}(?:市(?:[\u4e00-\u9fff\u3040-\u30ff]{1,6}区)?|区|町|村)(?![のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff]{0,11}(?![をはがにでと])[\u4e00-\u9fff\u3040-\u30ff](?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％回種件個枚本人分秒日週月年名社台点円万億倍割])|\d+番地?)/.test(s)) {
     return '住所';
   }
-  // 都道府県なし住所（ひらがな市名・政令指定都市の市区連続も検知。「株式市場は10-20%下落」等は除外）
-  if (/(?:^|[\s、。,:：（(「『はがにへのを])[\u4e00-\u9fff\u3040-\u30ff]{2,7}(?:市(?:[\u4e00-\u9fff\u3040-\u30ff]{1,6}区)?|区|郡)(?![場民価値況内外立営長議役政のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff]{1,12}(?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％])|\d+番地?)/.test(s)) {
+  // 都道府県なし住所（ひらがな市名・政令指定都市の市区連続も検知。「処理の区切りを2-3回」「テストの市販薬は1-2種」「学習区分ごとに1-3件」「株式市場は10-20%下落」等は除外）
+  if (/(?:^|[\s、。,:：（(「『はがにへのを])[\u4e00-\u9fff\u3040-\u30ff]{1,6}(?![のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff](?:市(?:[\u4e00-\u9fff\u3040-\u30ff]{1,6}区)?|区|郡)(?![場民価値況内外立営長議役政販切分画間域別のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff]{0,11}(?![をはがにでと])[\u4e00-\u9fff\u3040-\u30ff](?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％回種件個枚本人分秒日週月年名社台点円万億倍割])|\d+番地?)/.test(s)) {
     return '住所';
   }
-  if (/(?:^|[\s、。,:：（(「『はがにへのを])[\u4e00-\u9fff\u3040-\u30ff]{2,7}(?:町|村)(?![民長役場議会のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff0-9-]{0,10}(?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％])|\d+番地?)/.test(s)) {
+  if (/(?:^|[\s、。,:：（(「『はがにへのを])[\u4e00-\u9fff\u3040-\u30ff]{1,6}(?![のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff](?:町|村)(?![民長役場議会のをはがにでと])[\u4e00-\u9fff\u3040-\u30ff0-9-]{0,10}(?![をはがにでと])[\u4e00-\u9fff\u3040-\u30ff0-9-]?(?:\d+丁目|\d+-\d+(?:-\d+)?(?![%％回種件個枚本人分秒日週月年名社台点円万億倍割])|\d+番地?)/.test(s)) {
     return '住所';
   }
 
@@ -1117,7 +1119,8 @@ function wkComputeMemoryStrength_(usageRows, todayYmd) {
 function wkFormatGate_(g, nowMs) {
   nowMs = nowMs || wkNowMs_();
   var expMs = wkParseMs_(g['期限']);
-  var expired = !isNaN(expMs) && nowMs > expMs;
+  var isExpirable = g['状態'] === '待ち' || (g['状態'] === '承認済み' && !g['使用時刻']);
+  var expired = g['状態'] === '期限切れ' || (isExpirable && !isNaN(expMs) && nowMs > expMs);
   var meta = wkReadJsonProp_(wkGateMetaKey_(g.id), null);
   var hasContent = meta ? (meta.has_content !== false) : true;
   return {
@@ -1267,7 +1270,26 @@ function wkUnit(params) {
     return (wkParseMs_(b['更新']) || 0) - (wkParseMs_(a['更新']) || 0);
   });
 
-  var events = wkReadRows_(st.ss, '出来事').filter(function (e) {
+  var allEvents = wkReadRows_(st.ss, '出来事');
+  var ownerConfirmByReq = {};
+  for (var ei = 0; ei < allEvents.length; ei++) {
+    var ev = allEvents[ei];
+    var erid = ev['依頼id'];
+    if (!erid) continue;
+    var what = String(ev['何を'] || '');
+    if (what.indexOf('検証合格') === 0) {
+      ownerConfirmByReq[erid] = true;
+    } else if (
+      what.indexOf('承認カード発行') === 0 ||
+      what.indexOf('承認カード再発行') === 0 ||
+      what.indexOf('承認カード無効化') === 0 ||
+      what.indexOf('承認カード期限切れ') === 0
+    ) {
+      ownerConfirmByReq[erid] = false;
+    }
+  }
+
+  var events = allEvents.filter(function (e) {
     if (reqId) return e['依頼id'] === reqId || (e['単位id'] === unitId && !e['依頼id']) || e['単位id'] === 'ALL';
     return e['単位id'] === unitId || e['単位id'] === 'ALL';
   }).slice(-40);
@@ -1300,6 +1322,7 @@ function wkUnit(params) {
         updated_at: r['更新'],
         stalled: r['状態'] !== '完了' && !isNaN(updMs) && (nowMs - updMs >= WK_STALLED_MS),
         waiting_for: wkWaitingPartner_(r, u, gs),
+        owner_confirm_waiting: r['状態'] === 'あなた待ち' && ownerConfirmByReq[r.id] === true,
         gates: gateMap[r.id] || []
       };
     }),

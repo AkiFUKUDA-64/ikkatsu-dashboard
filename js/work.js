@@ -73,7 +73,10 @@
 
   function isGateExpired(g) {
     if (!g) return false;
-    if (g.expired === true || g.status === '期限切れ') return true;
+    if (g.status === '期限切れ') return true;
+    var isExpirable = g.status === '待ち' || (g.status === '承認済み' && !g.used_at);
+    if (!isExpirable) return false;
+    if (g.expired === true) return true;
     var ms = Date.parse(String(g.expires_at || ''));
     return !isNaN(ms) && ms < Date.now();
   }
@@ -503,11 +506,12 @@
   // 右ペインの固定トップ：判断が必要なら「判断を求める一文 → 根拠3行 → 承認/修正/却下」、不要なら「次の一手」
   function decisionBlockHtml(req, unit) {
     var gates = (req && req.gates) || [];
-    var pendingGate = gates.filter(function (g) { return g.status === '待ち' && !isGateExpired(g); })[0] ||
-      gates.filter(function (g) { return g.status === '待ち'; })[0] || null;
-    var approvedNonDeploy = gates.filter(function (g) {
-      return g.status === '承認済み' && g.kind !== 'deploy' && !g.used_at && !isGateExpired(g);
-    })[0] || null;
+    var activePendingList = gates.filter(function (g) { return g && g.status === '待ち' && !isGateExpired(g); });
+    var pendingGate = activePendingList.length ? activePendingList[activePendingList.length - 1] : null;
+    var approvedNonDeployList = gates.filter(function (g) {
+      return g && g.status === '承認済み' && g.kind !== 'deploy' && !g.used_at && !isGateExpired(g);
+    });
+    var approvedNonDeploy = approvedNonDeployList.length ? approvedNonDeployList[approvedNonDeployList.length - 1] : null;
 
     if (pendingGate) {
       return '<div id="wkDecisionBox">' + gateCardHtml(pendingGate, true) + '</div>';
@@ -540,19 +544,22 @@
     }
 
     if (req && req.status === 'あなた待ち') {
-      var badGates = gates.filter(function (g) {
-        return g && (g.status === '無効' || g.status === '期限切れ' || isGateExpired(g));
-      });
-      var badGate = badGates.length ? badGates[badGates.length - 1] : null;
-      if (badGate) {
-        var isInv = badGate.status === '無効';
+      // 最新カードと本人確認待ちフラグで判断（使用済みカードや過去の期限切れ・無効カードで完了ボタンを消さない）
+      var latestGate = gates.length ? gates[gates.length - 1] : null;
+      var latestBad = !req.owner_confirm_waiting && latestGate &&
+        (latestGate.status === '無効' || latestGate.status === '期限切れ' || isGateExpired(latestGate));
+      if (latestBad) {
+        if (latestGate.status === '待ち') {
+          return '<div id="wkDecisionBox">' + gateCardHtml(latestGate, true) + '</div>';
+        }
+        var isInv = latestGate.status === '無効';
         return '<div class="wk-decision-box wk-dec-expired" id="wkDecisionBox">' +
           '<div class="wk-dec-prompt">' +
             '<span class="wk-badge wk-st-stalled" style="margin-right:6px">' + (isInv ? '無効' : '期限切れ') + '</span>' +
-            '承認カード「' + esc(badGate.target) + '」は' + (isInv ? '内容変更検知等により無効になりました' : '有効期限切れです') + '。再作業へ戻しますか？</div>' +
+            '承認カード「' + esc(latestGate.target) + '」は' + (isInv ? '内容変更検知等により無効になりました' : '有効期限切れです') + '。再作業へ戻しますか？</div>' +
           '<ul class="wk-dec-reasons">' +
-            '<li><b>対象：</b>' + esc(badGate.target) + '（' + esc(GATE_LABEL[badGate.kind] || badGate.kind) + '）</li>' +
-            '<li><b>状態：</b>' + esc(badGate.status) + '（ID: ' + esc(badGate.id) + '）</li>' +
+            '<li><b>対象：</b>' + esc(latestGate.target) + '（' + esc(GATE_LABEL[latestGate.kind] || latestGate.kind) + '）</li>' +
+            '<li><b>状態：</b>' + esc(latestGate.status) + '（ID: ' + esc(latestGate.id) + '）</li>' +
             '<li><b>再開方法：</b>「再作業へ戻す」を押すか、担当AI・フギンが承認カードを再発行してください。</li>' +
           '</ul>' +
           '<div class="wk-dec-btns">' +

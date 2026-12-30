@@ -155,6 +155,35 @@ function makeServerBackend() {
     ctx.wkDecide({ approval_id: gInv.approval_id, decision: 'approve', hash: gInv.hash });
   } catch (e) {}
 
+  // 5b) 使用済み承認カード（発行から26時間経過）の後に本人確認待ちになった依頼
+  const subUsedThenConfirm = ctx.wkSubmit({ unit_id: 'u_focus', body: '【架空】使用済みカード26h後の本人確認待ち' });
+  ctx.wkRoute({ request_id: subUsedThenConfirm.request.id, assignee: 'フギン' }, 'ムニン');
+  nowMs = savedNow - 26 * 3600 * 1000;
+  const gUsedOld = ctx.wkGate({
+    request_id: subUsedThenConfirm.request.id, kind: 'deploy', target: 'used-old-deploy',
+    what_changes: '旧反映', audit_result: '監査OK', rollback: '戻し方', content: 'used-v1'
+  }, 'フギン');
+  ctx.wkDecide({ approval_id: gUsedOld.approval_id, decision: 'approve', hash: gUsedOld.hash });
+  ctx.wkClaim({ approval_id: gUsedOld.approval_id, content: 'used-v1' }, 'フギン');
+  ctx.wkNext({ start: true, request_id: subUsedThenConfirm.request.id }, 'フギン');
+  ctx.wkReport({ request_id: subUsedThenConfirm.request.id, result: '反映完了報告' }, 'フギン');
+  ctx.wkVerify({ request_id: subUsedThenConfirm.request.id, pass: true, needs_owner: true, next_step: '反映後の確認をお願いします' }, 'フギン');
+  nowMs = savedNow;
+
+  // 5c) 過去に期限切れカードが残る依頼が再作業後に本人確認待ちになったケース（新規カード未発行）
+  const subPastExpThenConfirm = ctx.wkSubmit({ unit_id: 'u_sweep', body: '【架空】過去期限切れカード残存の本人確認待ち' });
+  ctx.wkRoute({ request_id: subPastExpThenConfirm.request.id, assignee: 'フギン' }, 'ムニン');
+  nowMs = savedNow - 26 * 3600 * 1000;
+  ctx.wkGate({
+    request_id: subPastExpThenConfirm.request.id, kind: 'deploy', target: 'past-exp-card',
+    what_changes: '旧試行', audit_result: '監査OK', rollback: '戻し方', content: 'old-v1'
+  }, 'フギン');
+  nowMs = savedNow;
+  ctx.wkAssign({ request_id: subPastExpThenConfirm.request.id, assignee: 'フギン', reopen_expired: true });
+  ctx.wkNext({ start: true, request_id: subPastExpThenConfirm.request.id }, 'フギン');
+  ctx.wkReport({ request_id: subPastExpThenConfirm.request.id, result: 'カード不要で再作業完了' }, 'フギン');
+  ctx.wkVerify({ request_id: subPastExpThenConfirm.request.id, pass: true, needs_owner: true, next_step: '過去期限切れがあっても完了可能' }, 'フギン');
+
   // 6) 通常のソロ稼働依頼
   ctx.wkSubmit({ unit_id: 'u_lms', body: '【架空】ソロ稼働テスト依頼' });
 
@@ -240,7 +269,7 @@ function makeServerBackend() {
     return ok({});
   }
 
-  return { handle, legacyCalls, workCalls, gate1, gateNoContent, gateExp, subExp, subOwnerWait, subInvalidGate };
+  return { handle, legacyCalls, workCalls, gate1, gateNoContent, gateExp, subExp, subOwnerWait, subInvalidGate, subUsedThenConfirm, subPastExpThenConfirm };
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -443,12 +472,14 @@ async function waitFor(fn, timeoutMs) {
 
     // ホームで本人確認待ち（needs_owner:true）依頼を開き、「確認して完了にする」で完了できること
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="home"]').click();`);
-    await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-req-row[data-req="${backend.subOwnerWait.request.id}"]')`));
-    await chrome.evalJs(`document.querySelector('.wk-req-row[data-req="${backend.subOwnerWait.request.id}"]').click();`);
-    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkOwnerConfirmDoneBtn')`));
-    await chrome.evalJs(`document.getElementById('wkOwnerConfirmDoneBtn').click();`);
-    await waitFor(() => chrome.evalJs(`!document.getElementById('wkOwnerConfirmDoneBtn')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_done' && c.params.request_id === backend.subOwnerWait.request.id));
+    for (const rid of [backend.subOwnerWait.request.id, backend.subUsedThenConfirm.request.id, backend.subPastExpThenConfirm.request.id]) {
+      await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-req-row[data-req="${rid}"]')`));
+      await chrome.evalJs(`document.querySelector('.wk-req-row[data-req="${rid}"]').click();`);
+      await waitFor(() => chrome.evalJs(`!!document.getElementById('wkOwnerConfirmDoneBtn') && document.getElementById('wkOwnerConfirmDoneBtn').dataset.rid === '${rid}' && !document.getElementById('wkDecisionBox').textContent.includes('有効期限切れ')`));
+      await chrome.evalJs(`document.getElementById('wkOwnerConfirmDoneBtn').click();`);
+      await waitFor(() => chrome.evalJs(`!document.getElementById('wkOwnerConfirmDoneBtn')`));
+      assert.ok(backend.workCalls.some((c) => c.action === 'wk_done' && c.params.request_id === rid), 'wk_done が呼ばれること: ' + rid);
+    }
 
     // ホームで「無効」承認カードを持つ依頼を開き、無効表示と「再作業へ戻す」実操作で復帰できること
     await chrome.evalJs(`document.querySelector('.wk-req-row[data-req="${backend.subInvalidGate.request.id}"]').click();`);

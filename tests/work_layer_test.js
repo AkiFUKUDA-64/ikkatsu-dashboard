@@ -843,4 +843,97 @@ check('防御J) 受領時（未承認・期限切れ・全体停止・単位停�
   assert.strictEqual(clExp.code, 'EXPIRED');
 });
 
+check('防御K) 日付直後の電話番号検知・誤停止3文通過・使用済み/過去期限切れカードの判定', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+
+  // 1) 日付直後の電話番号を見逃さない
+  [
+    '2026-01-05 090-1234-5678 に連絡',
+    '2026-01-05 03-1234-5678',
+    '2026/01/05 090-1234-5678',
+    '2026-01-05 090 1234 5678'
+  ].forEach(function (s) {
+    assert.ok(h.ctx.wkDetectPii_(s), '日付直後の電話番号を検知するべき: ' + s);
+  });
+
+  // 実API経路でも全体停止し、出来事・進捗ファイル・Discordへ番号が残らない
+  var subPii = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】日付＋電話検証' });
+  var rPii = subPii.data.request.id;
+  h.ai('フギン', 'wk_next', { start: true, request_id: rPii });
+  var piiRep = h.ai('フギン', 'wk_report', { request_id: rPii, result: '2026-01-05 090-1234-5678 に連絡' });
+  assert.strictEqual(piiRep.code, 'PII_DETECTED');
+  assert.ok(h.rows('出来事').every(function (e) { return JSON.stringify(e).indexOf('090-1234-5678') < 0; }));
+  assert.strictEqual(h.progressContent('u_lms').indexOf('090-1234-5678'), -1);
+  assert.ok(h.discordPosts.every(function (d) { return JSON.stringify(d).indexOf('090-1234-5678') < 0; }));
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 2) 誤停止解消（日付ログ＋助数詞3文）を通す
+  [
+    '2026-01-05 120件を処理',
+    'log-2026-01-02-1030.txt',
+    '処理の区切りを2-3回',
+    'テストの市販薬は1-2種',
+    '学習区分ごとに1-3件'
+  ].forEach(function (s) {
+    assert.strictEqual(h.ctx.wkDetectPii_(s), '', '誤検知してはいけない: ' + s);
+  });
+
+  // 3) 使用済み承認カードが25時間経過しても expired:false かつ owner_confirm_waiting:true
+  var subUsed = h.owner('wk_submit', { unit_id: 'u_materials', body: '【架空】使用済みカード後の本人確認待ち' });
+  var rUsed = subUsed.data.request.id;
+  var gUsed = h.ai('フギン', 'wk_gate', {
+    request_id: rUsed, kind: 'deploy', target: 'used-card',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'v1'
+  });
+  assert.strictEqual(h.owner('wk_decide', { approval_id: gUsed.data.approval_id, decision: 'approve', hash: gUsed.data.hash }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_claim', { approval_id: gUsed.data.approval_id, content: 'v1' }).ok, true);
+  h.ai('フギン', 'wk_next', { start: true, request_id: rUsed });
+  h.ai('フギン', 'wk_report', { request_id: rUsed, result: 'deploy実行済み' });
+  h.ai('フギン', 'wk_verify', { request_id: rUsed, pass: true, needs_owner: true, next_step: '反映結果を確認してください' });
+  h.advanceMin(26 * 60);
+  var unitRes = h.owner('wk_unit', { unit_id: 'u_materials', request_id: rUsed });
+  var reqInfo = unitRes.data.requests.filter(function (x) { return x.id === rUsed; })[0];
+  assert.strictEqual(reqInfo.owner_confirm_waiting, true);
+  assert.strictEqual(reqInfo.gates[0].status, '使用済み');
+  assert.strictEqual(reqInfo.gates[0].expired, false, '使用済みカードは24時間経過後も期限切れにしないこと');
+});
+
+check('防御L) 画面hash照合・報告担当AI制限・検証時全体停止ガード', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+
+  // 1) 画面hash照合: 不一致・空hashで wk_decide は HASH_MISMATCH を返しカードは「待ち」のまま
+  var sub1 = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】画面hash照合テスト' });
+  var g1 = h.ai('フギン', 'wk_gate', {
+    request_id: sub1.data.request.id, kind: 'deploy', target: 'hash-check',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'v1'
+  });
+  assert.strictEqual(h.owner('wk_decide', {
+    approval_id: g1.data.approval_id, decision: 'approve', hash: '0'.repeat(64)
+  }).code, 'HASH_MISMATCH');
+  assert.strictEqual(h.owner('wk_decide', {
+    approval_id: g1.data.approval_id, decision: 'approve', hash: ''
+  }).code, 'HASH_MISMATCH');
+  var gateRow = h.rows('承認').filter(function (x) { return x.id === g1.data.approval_id; })[0];
+  assert.strictEqual(gateRow['状態'], '待ち');
+
+  // 2) 報告できる担当AI確認: Claude担当の作業中依頼をフギン・ムニンが wk_report すると FORBIDDEN_ASSIGNEE
+  var sub2 = h.owner('wk_submit', { unit_id: 'u_work_layer', body: '【架空】報告担当AI制限テスト' });
+  var r2 = sub2.data.request.id;
+  assert.strictEqual(h.ai('ムニン', 'wk_route', { request_id: r2, assignee: 'Claude' }).ok, true);
+  assert.strictEqual(h.ai('Claude', 'wk_next', { start: true, request_id: r2 }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_report', { request_id: r2, result: '代理報告NG' }).code, 'FORBIDDEN_ASSIGNEE');
+  assert.strictEqual(h.ai('ムニン', 'wk_report', { request_id: r2, result: '代理報告NG' }).code, 'FORBIDDEN_ASSIGNEE');
+  assert.strictEqual(h.ai('Claude', 'wk_report', { request_id: r2, result: '正規担当報告OK' }).ok, true);
+
+  // 3) 検証時全体停止: 全体停止中はフギンの wk_verify を GLOBAL_STOPPED で拒否し、状態は確認中のまま
+  assert.strictEqual(h.owner('wk_stop', { scope: 'global', reason: '検証時全体停止テスト' }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_verify', { request_id: r2, pass: true }).code, 'GLOBAL_STOPPED');
+  var reqRow = h.rows('依頼').filter(function (x) { return x.id === r2; })[0];
+  assert.strictEqual(reqRow['状態'], '確認中');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_verify', { request_id: r2, pass: true }).ok, true);
+});
+
 console.log('\n全 ' + pass + ' 件の作業層 API・防御試験に合格しました');
