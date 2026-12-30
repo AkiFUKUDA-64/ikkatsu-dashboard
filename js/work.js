@@ -47,6 +47,8 @@
     ruleSendQueue: [],      // 猶予満了後に順次送信する FIFO キュー（連続判断で2件目以降を落とさない）
     ruleInflight: {},       // 送信中ルールID
     ruleSending: false,
+    ruleBatchOk: [],        // 現バッチで成功したルール提案ラベル
+    ruleBatchErr: [],       // 現バッチで失敗したルール提案メッセージ（後続成功で上書きしない）
     busy: false,
     notice: null,           // { cls, text }
     loadErr: ''
@@ -144,7 +146,24 @@
   }
 
   // ---------- ルール提案：送信前10秒取り消し＋順次送信FIFOキュー ----------
+  function updateRuleBatchNotice(lastItem) {
+    if (state.ruleBatchErr.length) {
+      var okSuffix = state.ruleBatchOk.length ? ('（成功 ' + state.ruleBatchOk.length + '件）') : '';
+      setNotice('ルール提案の処理に失敗しました' + okSuffix + ': ' + state.ruleBatchErr.join(' / '), 'error');
+      return;
+    }
+    if (lastItem) {
+      var base = (lastItem.yes ? 'ルール提案を承認してシートに書きました：' : 'ルール提案を却下しました：') + lastItem.label;
+      if (state.ruleBatchOk.length > 1) base += '（計' + state.ruleBatchOk.length + '件完了）';
+      setNotice(base, 'ok');
+    }
+  }
+
   function queueRuleDecision(rule, yes) {
+    if (!state.pendingRules.length && !state.ruleSendQueue.length && !state.ruleSending) {
+      state.ruleBatchOk = [];
+      state.ruleBatchErr = [];
+    }
     var label = (rule.tabName || 'ルール') + (yes ? ' に提案を書きます' : ' の提案を却下します');
     var item = {
       id: rule.id,
@@ -177,18 +196,26 @@
       if (!r || r.ok === false) {
         throw new Error((r && r.error) || 'ルール提案を処理できませんでした');
       }
-      setNotice((item.yes ? 'ルール提案を承認してシートに書きました：' : 'ルール提案を却下しました：') + item.label, 'ok');
+      // 成功した提案は即座に一覧から除外し、他件失敗時でも再押しできないようにする
+      if (state.inbox && Array.isArray(state.inbox.rules)) {
+        state.inbox.rules = state.inbox.rules.filter(function (x) { return x && x.id !== item.id; });
+      }
+      state.ruleBatchOk.push(item.label);
+      updateRuleBatchNotice(item);
       if (state.ruleSendQueue.length) {
         render();
         drainRuleSendQueue();
-      } else {
+      } else if (!state.pendingRules.length && state.ruleBatchErr.length === 0) {
         loadAll(true);
+      } else {
+        render();
       }
     }).catch(function (err) {
       delete state.ruleInflight[item.id];
       state.ruleSending = false;
       if (err && err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
-      setNotice('ルール提案の処理に失敗しました（' + item.label + '）: ' + ((err && err.message) || '不明なエラー'), 'error');
+      state.ruleBatchErr.push(item.label + '（' + ((err && err.message) || '不明なエラー') + '）');
+      updateRuleBatchNotice(null);
       render();
       if (state.ruleSendQueue.length) drainRuleSendQueue();
     });
@@ -508,6 +535,40 @@
         '</ul>' +
         '<div class="wk-dec-btns">' +
           '<button type="button" class="wk-btn wk-btn-primary" id="wkUnitResumeBtn" data-uid="' + esc(unit.id) + '">この単位を再開する</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    if (req && req.status === 'あなた待ち') {
+      var badGates = gates.filter(function (g) {
+        return g && (g.status === '無効' || g.status === '期限切れ' || isGateExpired(g));
+      });
+      var badGate = badGates.length ? badGates[badGates.length - 1] : null;
+      if (badGate) {
+        var isInv = badGate.status === '無効';
+        return '<div class="wk-decision-box wk-dec-expired" id="wkDecisionBox">' +
+          '<div class="wk-dec-prompt">' +
+            '<span class="wk-badge wk-st-stalled" style="margin-right:6px">' + (isInv ? '無効' : '期限切れ') + '</span>' +
+            '承認カード「' + esc(badGate.target) + '」は' + (isInv ? '内容変更検知等により無効になりました' : '有効期限切れです') + '。再作業へ戻しますか？</div>' +
+          '<ul class="wk-dec-reasons">' +
+            '<li><b>対象：</b>' + esc(badGate.target) + '（' + esc(GATE_LABEL[badGate.kind] || badGate.kind) + '）</li>' +
+            '<li><b>状態：</b>' + esc(badGate.status) + '（ID: ' + esc(badGate.id) + '）</li>' +
+            '<li><b>再開方法：</b>「再作業へ戻す」を押すか、担当AI・フギンが承認カードを再発行してください。</li>' +
+          '</ul>' +
+          '<div class="wk-dec-btns">' +
+            '<button type="button" class="wk-btn wk-btn-secondary" data-reopen-rid="' + esc(req.id) + '">再作業へ戻す</button>' +
+          '</div>' +
+        '</div>';
+      }
+      return '<div class="wk-decision-box wk-dec-need" id="wkDecisionBox">' +
+        '<div class="wk-dec-prompt">検証合格したこの依頼を確認して完了にしますか？</div>' +
+        '<ul class="wk-dec-reasons">' +
+          '<li><b>確認内容・次の一手：</b>' + esc(req.next_step || '本人の確認待ち') + '</li>' +
+          '<li><b>依頼内容：</b>' + esc(req.body) + '</li>' +
+        '</ul>' +
+        '<div class="wk-dec-btns">' +
+          '<button type="button" class="wk-btn wk-btn-primary" id="wkOwnerConfirmDoneBtn" data-rid="' + esc(req.id) + '">確認して完了にする</button>' +
+          '<button type="button" class="wk-btn wk-btn-secondary" data-reopen-rid="' + esc(req.id) + '">再作業へ戻す</button>' +
         '</div>' +
       '</div>';
     }
@@ -879,7 +940,7 @@
     });
 
     if ($('wkStatAppr')) $('wkStatAppr').onclick = function () { state.tab = 'approvals'; state.mobileDetailOpen = false; render(); };
-    if ($('wkReloadBtn')) $('wkReloadBtn').onclick = function () { setNotice(''); loadAll(true); };
+    if ($('wkReloadBtn')) $('wkReloadBtn').onclick = function () { state.ruleBatchOk = []; state.ruleBatchErr = []; setNotice(''); loadAll(true); };
     if ($('wkRuleUndoBtn')) $('wkRuleUndoBtn').onclick = undoLastRuleDecision;
 
     if ($('wkGlobalStopBtn')) $('wkGlobalStopBtn').onclick = function () {
@@ -969,6 +1030,10 @@
       var b = $('wkDoneBtn');
       runAction(function () { return window.api('wk_done', { approval_id: b.dataset.aid, request_id: b.dataset.rid }); }, '実行済みとして完了しました');
     };
+    if ($('wkOwnerConfirmDoneBtn')) $('wkOwnerConfirmDoneBtn').onclick = function () {
+      var b = $('wkOwnerConfirmDoneBtn');
+      runAction(function () { return window.api('wk_done', { request_id: b.dataset.rid }); }, '確認済みとして完了しました');
+    };
     root.querySelectorAll('[data-done-aid]').forEach(function (btn) {
       btn.onclick = function () {
         runAction(function () { return window.api('wk_done', { approval_id: btn.dataset.doneAid, request_id: btn.dataset.doneRid }); }, '実行済みとして完了しました');
@@ -978,7 +1043,7 @@
     root.querySelectorAll('[data-reopen-rid]').forEach(function (btn) {
       btn.onclick = function () {
         var rid = btn.dataset.reopenRid;
-        runAction(function () { return window.api('wk_assign', { request_id: rid, reopen_expired: true }); }, '期限切れの依頼を再作業へ戻しました');
+        runAction(function () { return window.api('wk_assign', { request_id: rid, reopen: true, reopen_expired: true }); }, '依頼を再作業へ戻しました');
       };
     });
 

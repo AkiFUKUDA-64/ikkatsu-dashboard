@@ -136,14 +136,33 @@ function makeServerBackend() {
   }, 'フギン');
   nowMs = savedNow;
 
-  // 4) 通常のソロ稼働依頼
+  // 4) 本人確認待ち依頼（wk_verify needs_owner:true）
+  const subOwnerWait = ctx.wkSubmit({ unit_id: 'u_materials', body: '【架空】本人確認待ち（完了ボタン確認）' });
+  ctx.wkNext({ start: true, request_id: subOwnerWait.request.id }, 'フギン');
+  ctx.wkReport({ request_id: subOwnerWait.request.id, result: '資料整理完了' }, 'フギン');
+  ctx.wkVerify({ request_id: subOwnerWait.request.id, pass: true, needs_owner: true, next_step: '出力結果を確認して完了してください' }, 'フギン');
+
+  // 5) 承認前改ざんで「無効」になった承認カードを持つ依頼
+  const subInvalidGate = ctx.wkSubmit({ unit_id: 'u_textbook', body: '【架空】無効カード復帰確認' });
+  const gInv = ctx.wkGate({
+    request_id: subInvalidGate.request.id, kind: 'deploy', target: 'invalidated-card',
+    what_changes: '改ざん検証', audit_result: '監査OK', rollback: '戻し方', content: 'inv-v1'
+  }, 'フギン');
+  const apSh = spreadsheets[g.props['WORK_SHEET_ID']].getSheetByName('承認');
+  const invRowIdx = apSh._rows.findIndex((row) => row[0] === gInv.approval_id);
+  apSh._rows[invRowIdx][3] = 'tampered-before-approve';
+  try {
+    ctx.wkDecide({ approval_id: gInv.approval_id, decision: 'approve', hash: gInv.hash });
+  } catch (e) {}
+
+  // 6) 通常のソロ稼働依頼
   ctx.wkSubmit({ unit_id: 'u_lms', body: '【架空】ソロ稼働テスト依頼' });
 
-  // 既存ルール提案3件（1件取り消し確認・2件連続承認確認・うち1件は ok:false エラー応答確認）
+  // 既存ルール提案3件（1件取り消し確認・2件連続承認で「1件目失敗→2件目成功」の順を確認）
   let legacyRulesState = [
     { id: 'rp_undo', key: 'rule:rp_undo', tabName: 'LMS除外', row: 2, before: ['旧キーワード', 'ON'], after: ['新キーワード', 'OFF'], reason: '【架空】取り消し確認', source: 'フギン', count: 1, at: '2026-12-31T09:00:00+09:00' },
-    { id: 'rp_seq_1', key: 'rule:rp_seq_1', tabName: 'LMS除外', row: 3, before: ['A'], after: ['B'], reason: '【架空】連続送信1', source: 'フギン', count: 1, at: '2026-12-31T09:01:00+09:00' },
-    { id: 'rp_seq_2_fail', key: 'rule:rp_seq_2_fail', tabName: '院試除外', row: 4, before: ['C'], after: ['D'], reason: '【架空】連続送信2(失敗応答)', source: 'フギン', count: 1, at: '2026-12-31T09:02:00+09:00' }
+    { id: 'rp_seq_fail_first', key: 'rule:rp_seq_fail_first', tabName: '院試除外', row: 3, before: ['C'], after: ['D'], reason: '【架空】連続送信1(失敗応答)', source: 'フギン', count: 1, at: '2026-12-31T09:01:00+09:00' },
+    { id: 'rp_seq_ok_after_fail', key: 'rule:rp_seq_ok_after_fail', tabName: 'LMS除外', row: 4, before: ['A'], after: ['B'], reason: '【架空】連続送信2(成功応答)', source: 'フギン', count: 1, at: '2026-12-31T09:02:00+09:00' }
   ];
 
   const opsViewData = () => {
@@ -188,7 +207,7 @@ function makeServerBackend() {
     });
     if (a === 'rule_proposal_decide') {
       legacyCalls.push({ action: a, params: p });
-      if (p.id === 'rp_seq_2_fail') {
+      if (p.id === 'rp_seq_fail_first') {
         return ok({ ok: false, error: '模擬エラー：対象行が既に変更されています' });
       }
       legacyRulesState = legacyRulesState.filter((x) => x.id !== p.id);
@@ -221,7 +240,7 @@ function makeServerBackend() {
     return ok({});
   }
 
-  return { handle, legacyCalls, workCalls, gate1, gateNoContent, gateExp, subExp };
+  return { handle, legacyCalls, workCalls, gate1, gateNoContent, gateExp, subExp, subOwnerWait, subInvalidGate };
 }
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
@@ -396,17 +415,24 @@ async function waitFor(fn, timeoutMs) {
     await waitFor(() => chrome.evalJs(`!document.getElementById('wkRuleUndoBar') && !!document.querySelector('[data-rp-id="rp_undo"]')`));
     assert.strictEqual(backend.legacyCalls.length, 0);
 
-    // ルール提案 2件を短い時間差（50ms差・猶予150ms）で連続承認 → 2件とも順次送信され、2件目の ok:false はエラー表示になる
+    // ルール提案 2件を短い時間差（50ms差・猶予150ms）で「1件目失敗→2件目成功」の順で連続承認
+    // ・失敗通知が後続成功で上書きされないこと
+    // ・成功した2件目は即座に一覧から消えて再押しできないこと（失敗した1件目は再試行用に残る）
     await chrome.evalJs(`window.WorkLayer._setRuleUndoMs(150);`);
-    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_1"][data-rp-yes="1"]').click();`);
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_fail_first"][data-rp-yes="1"]').click();`);
     await new Promise((r) => setTimeout(r, 50));
-    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_2_fail"][data-rp-yes="1"]').click();`);
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_ok_after_fail"][data-rp-yes="1"]').click();`);
     await waitFor(() => Promise.resolve(backend.legacyCalls.length === 2), 4000);
-    await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-notice-err') && document.querySelector('.wk-notice-err').textContent.includes('模擬エラー')`), 4000);
-    assert.deepStrictEqual(backend.legacyCalls.map((c) => c.params.id), ['rp_seq_1', 'rp_seq_2_fail']);
+    await waitFor(() => chrome.evalJs(`(() => {
+      const err = document.querySelector('.wk-notice-err');
+      const okGone = !document.querySelector('[data-rule-id="rp_seq_ok_after_fail"]');
+      const failLeft = !!document.querySelector('[data-rule-id="rp_seq_fail_first"]');
+      return !!err && err.textContent.includes('模擬エラー') && err.textContent.includes('成功 1件') && okGone && failLeft;
+    })()`), 4000);
+    assert.deepStrictEqual(backend.legacyCalls.map((c) => c.params.id), ['rp_seq_fail_first', 'rp_seq_ok_after_fail']);
     await chrome.evalJs(`window.WorkLayer._setRuleUndoMs(10000);`);
 
-    // 作業層の承認・全停止・全体再開・単位停止・単位再開ボタンを実操作
+    // 作業層の承認・全停止・全体再開・本人確認待ち完了・無効カード復帰・単位停止/再開ボタンを実操作
     await chrome.evalJs(`document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]').click();`);
     await waitFor(() => chrome.evalJs(`!document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]')`));
 
@@ -415,7 +441,23 @@ async function waitFor(fn, timeoutMs) {
     await chrome.evalJs(`document.getElementById('wkBannerResumeBtn').click();`);
     await waitFor(() => chrome.evalJs(`!document.getElementById('wkGlobalStopBanner')`));
 
+    // ホームで本人確認待ち（needs_owner:true）依頼を開き、「確認して完了にする」で完了できること
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="home"]').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-req-row[data-req="${backend.subOwnerWait.request.id}"]')`));
+    await chrome.evalJs(`document.querySelector('.wk-req-row[data-req="${backend.subOwnerWait.request.id}"]').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkOwnerConfirmDoneBtn')`));
+    await chrome.evalJs(`document.getElementById('wkOwnerConfirmDoneBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkOwnerConfirmDoneBtn')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_done' && c.params.request_id === backend.subOwnerWait.request.id));
+
+    // ホームで「無効」承認カードを持つ依頼を開き、無効表示と「再作業へ戻す」実操作で復帰できること
+    await chrome.evalJs(`document.querySelector('.wk-req-row[data-req="${backend.subInvalidGate.request.id}"]').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.querySelector('#wkDecisionBox [data-reopen-rid="${backend.subInvalidGate.request.id}"]') && document.getElementById('wkDecisionBox').textContent.includes('無効')`));
+    await chrome.evalJs(`document.querySelector('#wkDecisionBox [data-reopen-rid="${backend.subInvalidGate.request.id}"]').click();`);
+    await waitFor(() => chrome.evalJs(`!document.querySelector('#wkDecisionBox [data-reopen-rid="${backend.subInvalidGate.request.id}"]')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_assign' && c.params.request_id === backend.subInvalidGate.request.id && c.params.reopen === true));
+
+    // 単位停止・単位再開ボタンを実操作
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitStopBtn')`));
     await chrome.evalJs(`document.getElementById('wkUnitStopBtn').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitResumeBtn')`));
@@ -454,7 +496,7 @@ async function waitFor(fn, timeoutMs) {
     }
 
     assert.strictEqual(chrome.errors.length, 0, 'コンソール/ページエラーあり: ' + chrome.errors.join(' | '));
-    console.log('\n[PASS] 9) 幅390px/1280px固定値比較・連続ルール送信＆ok:false失敗表示・中身なし表示・期限切れ復帰・承認/停止/再開実操作・既存全17タブ回帰（エラー0件）');
+    console.log('\n[PASS] 9) 幅390px/1280px固定値比較・連続ルール失敗維持＆成功除外・本人確認待ち完了・無効/期限切れ復帰・中身なし表示・承認/停止/再開実操作・既存全17タブ回帰（エラー0件）');
   } finally {
     if (chrome) await chrome.close();
     server.close();

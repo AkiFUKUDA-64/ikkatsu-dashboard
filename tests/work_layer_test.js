@@ -202,6 +202,8 @@ function makeWorkHarness(initialNowIso, opts) {
     setNow: function (iso) { nowMs = Date.parse(iso); },
     advanceMin: function (m) { nowMs += m * 60000; },
     getSpreadsheet: function () { return spreadsheets[g.props.WORK_SHEET_ID]; },
+    ss: function () { return spreadsheets[g.props.WORK_SHEET_ID]; },
+    rows: function (name) { return ctx.wkReadRows_(spreadsheets[g.props.WORK_SHEET_ID], name); },
     progressContent: function (unitId) {
       var pf = g.folders[g.props.WORK_PROGRESS_FOLDER_ID];
       if (!pf) return '';
@@ -615,6 +617,230 @@ check('防御E) 状態・担当者ガード、数式無害化、引数なし鍵�
   // 却下済み後も不可
   assert.strictEqual(hs.owner('wk_decide', { approval_id: g.data.approval_id, decision: 'reject', hash: g.data.hash }).ok, true);
   assert.strictEqual(hs.ai('Claude', 'wk_report', { request_id: sub.data.request.id, result: 'NG' }).code, 'INVALID_STATE');
+});
+
+check('防御F) content非文字列拒否（[object Object]改変すり抜け防止）', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+  var sub = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】型検査テスト' });
+  var rid = sub.data.request.id;
+
+  // wk_gate にオブジェクト・配列・数値を渡すと INVALID_CONTENT_TYPE
+  assert.strictEqual(h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 'obj-test',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: { ver: 1 }
+  }).code, 'INVALID_CONTENT_TYPE');
+  assert.strictEqual(h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'send', target: 'arr-test',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', payload: ['a', 'b']
+  }).code, 'INVALID_CONTENT_TYPE');
+  assert.strictEqual(h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 'num-test',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 12345
+  }).code, 'INVALID_CONTENT_TYPE');
+
+  // オブジェクト内に PII がある場合は全体停止まで到達する
+  var piiObj = h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 'pii-obj',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: { email: 'leak@example.com' }
+  });
+  assert.strictEqual(piiObj.code, 'PII_DETECTED');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 正常な文字列 content で発行・承認後、wk_claim に別オブジェクトを渡しても INVALID_CONTENT_TYPE で拒否
+  var gOk = h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 'str-ok',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'valid-string-v1'
+  });
+  assert.strictEqual(gOk.ok, true);
+  assert.strictEqual(h.owner('wk_decide', {
+    approval_id: gOk.data.approval_id, decision: 'approve', hash: gOk.data.hash
+  }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_claim', {
+    approval_id: gOk.data.approval_id, content: { ver: 2 }
+  }).code, 'INVALID_CONTENT_TYPE');
+  // 元の正当文字列なら受領可能
+  assert.strictEqual(h.ai('フギン', 'wk_claim', {
+    approval_id: gOk.data.approval_id, content: 'valid-string-v1'
+  }).ok, true);
+});
+
+check('防御G) ID欄PII検査（wk_memory id/request_id）と出来事伏せ字（wk_missing meeting_id等）', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+
+  // 1) wk_memory の id にメールアドレス → 全体停止＆ファイル未作成＆出来事に生メールなし
+  var leakEmail = 'memleak@example.com';
+  var m1 = h.ai('ムニン', 'wk_memory', {
+    id: leakEmail, unit_id: 'u_lms', summary: '正常要約', body: '正常本文'
+  });
+  assert.strictEqual(m1.code, 'PII_DETECTED');
+  var memFolder = h.ctx.DriveApp.getFolderById(h.g.props['WORK_MEMORY_FOLDER_ID']);
+  assert.strictEqual(memFolder.getFilesByName(leakEmail + '.md').hasNext(), false);
+  var evs1 = h.rows('出来事');
+  assert.ok(evs1.every(function (e) { return JSON.stringify(e).indexOf(leakEmail) < 0; }), '出来事に生メールを残さないこと');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 2) wk_memory の request_id に電話番号 → 全体停止＆出来事に生電話なし
+  var leakPhone = '090-1234-5678';
+  var m2 = h.ai('ムニン', 'wk_memory', {
+    unit_id: 'u_lms', request_id: leakPhone, summary: '正常要約', body: '正常本文'
+  });
+  assert.strictEqual(m2.code, 'PII_DETECTED');
+  var evs2 = h.rows('出来事');
+  assert.ok(evs2.every(function (e) { return JSON.stringify(e).indexOf(leakPhone) < 0; }), '出来事に生電話番号を残さないこと');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 3) wk_memory の非PII不正id（パストラバーサル等）→ INVALID_MEMORY_ID
+  var mBad = h.ai('ムニン', 'wk_memory', {
+    id: '../escape', unit_id: 'u_lms', summary: '正常要約', body: '正常本文'
+  });
+  assert.strictEqual(mBad.code, 'INVALID_MEMORY_ID');
+
+  // 4) wk_missing の meeting_id に電話番号 → 全体停止＆出来事に伏せ字のみ・生値なし
+  var leakMtg = '080-9876-5432';
+  var ms = h.ai('フギン', 'wk_missing', { unit_id: 'u_meeting', meeting_id: leakMtg, reason: '欠損' });
+  assert.strictEqual(ms.code, 'PII_DETECTED');
+  var evs3 = h.rows('出来事');
+  var lastEv = evs3[evs3.length - 1];
+  assert.strictEqual(lastEv['依頼id'], '[REDACTED]');
+  assert.ok(evs3.every(function (e) { return JSON.stringify(e).indexOf(leakMtg) < 0; }), '出来事にmeeting_id生値を残さないこと');
+  assert.ok(String(lastEv['何を']).indexOf('電話番号') >= 0);
+});
+
+check('防御H) PII判定の後退防止（新規3住所検知・2日付文字列許可）', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+  [
+    '住所は横浜市中区本町1-2-3です',
+    'さいたま市浦和区高砂3-1-4',
+    'つくば市天王台1-1-1'
+  ].forEach(function (s) {
+    assert.ok(h.ctx.wkDetectPii_(s), '住所を検知するべき: ' + s);
+  });
+  [
+    '2026-01-05 120件を処理',
+    'log-2026-01-02-1030.txt'
+  ].forEach(function (s) {
+    assert.strictEqual(h.ctx.wkDetectPii_(s), '', '誤検知してはいけない: ' + s);
+  });
+});
+
+check('防御I) 本人確認待ち完了・無効カード復帰・記憶id原子検証と重複防止', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+
+  // 1) wk_verify(needs_owner:true) → あなた待ち → wk_done({request_id}) で完了
+  var sub1 = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】本人確認待ち完了テスト' });
+  var r1 = sub1.data.request.id;
+  h.ai('フギン', 'wk_next', { start: true, request_id: r1 });
+  // 途中書き込み防止テスト: 2件目の記憶idが不正なら1件目も書かれない
+  var badRep = h.ai('フギン', 'wk_report', { request_id: r1, result: '報告', used_memory_ids: ['M001', 'bad/id'] });
+  assert.strictEqual(badRep.code, 'INVALID_MEMORY_ID');
+  assert.strictEqual(h.rows('記憶使用').length, 0, '不正id混入時に途中書き込みしないこと');
+
+  // 同一呼出内の重複 ['M001', 'M001'] は1件のみ記録
+  var okRep1 = h.ai('フギン', 'wk_report', { request_id: r1, result: '報告1', used_memory_ids: ['M001', 'M001'] });
+  assert.strictEqual(okRep1.ok, true);
+  assert.strictEqual(h.rows('記憶使用').length, 1);
+
+  // 不合格→再開始→同日再報告でも同じ (日付,AI,M001,r1) は二重記録しない
+  assert.strictEqual(h.ai('フギン', 'wk_verify', { request_id: r1, pass: false, reason: 'やり直し' }).ok, true);
+  h.ai('フギン', 'wk_next', { start: true, request_id: r1 });
+  var okRep2 = h.ai('フギン', 'wk_report', { request_id: r1, result: '報告2', used_memory_ids: ['M001'] });
+  assert.strictEqual(okRep2.ok, true);
+  assert.strictEqual(h.rows('記憶使用').length, 1, '同日再報告で記憶使用が二重記録されないこと');
+
+  var vNeed = h.ai('フギン', 'wk_verify', { request_id: r1, pass: true, needs_owner: true, next_step: '出力を確認してください' });
+  assert.strictEqual(vNeed.data.status, 'あなた待ち');
+  var doneRes = h.owner('wk_done', { request_id: r1 });
+  assert.strictEqual(doneRes.ok, true);
+  assert.strictEqual(doneRes.data.status, '完了');
+
+  // 2) needs_owner:true のあなた待ちを wk_assign(reopen:true) で再作業へ戻す経路も確認
+  var sub1b = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】本人確認待ち戻しテスト' });
+  var r1b = sub1b.data.request.id;
+  h.ai('フギン', 'wk_next', { start: true, request_id: r1b });
+  h.ai('フギン', 'wk_report', { request_id: r1b, result: '完了報告' });
+  h.ai('フギン', 'wk_verify', { request_id: r1b, pass: true, needs_owner: true });
+  var reopenNeed = h.owner('wk_assign', { request_id: r1b, reopen: true });
+  assert.strictEqual(reopenNeed.ok, true);
+  assert.strictEqual(reopenNeed.data.status, '作業中');
+
+  // 3) 承認前に台帳改ざん→wk_decideで「無効」→本人戻し(wk_assign)とAI再発行(wk_gate)の両方を確認
+  var subInvA = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】無効カード本人戻し' });
+  var gInvA = h.ai('フギン', 'wk_gate', {
+    request_id: subInvA.data.request.id, kind: 'deploy', target: 'inv-a',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'v1'
+  });
+  var shA = h.ss().getSheetByName('承認');
+  var idxA = shA._rows.findIndex(function (row) { return row[0] === gInvA.data.approval_id; });
+  shA._rows[idxA][3] = 'tampered-target'; // 承認前に台帳改ざん
+  assert.strictEqual(h.owner('wk_decide', {
+    approval_id: gInvA.data.approval_id, decision: 'approve', hash: gInvA.data.hash
+  }).code, 'HASH_MISMATCH');
+  assert.strictEqual(shA._rows[idxA][8], '無効');
+  var recOwner = h.owner('wk_assign', { request_id: subInvA.data.request.id, reopen: true });
+  assert.strictEqual(recOwner.ok, true);
+  assert.strictEqual(recOwner.data.status, '作業中');
+
+  var subInvB = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】無効カードAI再発行' });
+  var gInvB = h.ai('フギン', 'wk_gate', {
+    request_id: subInvB.data.request.id, kind: 'deploy', target: 'inv-b',
+    what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'v1'
+  });
+  var idxB = shA._rows.findIndex(function (row) { return row[0] === gInvB.data.approval_id; });
+  shA._rows[idxB][3] = 'tampered-target-b';
+  assert.strictEqual(h.owner('wk_decide', {
+    approval_id: gInvB.data.approval_id, decision: 'approve', hash: gInvB.data.hash
+  }).code, 'HASH_MISMATCH');
+  assert.strictEqual(shA._rows[idxB][8], '無効');
+  var gReissue = h.ai('フギン', 'wk_gate', {
+    request_id: subInvB.data.request.id, kind: 'deploy', target: 'inv-b-v2',
+    what_changes: 'c2', audit_result: 'a2', rollback: 'r2', content: 'v2'
+  });
+  assert.strictEqual(gReissue.ok, true);
+  assert.strictEqual(gReissue.data.reissued, true);
+});
+
+check('防御J) 受領時（未承認・期限切れ・全体停止・単位停止）と発行・報告時の全体停止ガード', function () {
+  var h = makeWorkHarness('2026-12-31T10:00:00+09:00');
+  h.ctx.wkInit();
+  var sub = h.owner('wk_submit', { unit_id: 'u_lms', body: '【架空】受領・停止ガード確認' });
+  var rid = sub.data.request.id;
+  h.ai('フギン', 'wk_next', { start: true, request_id: rid });
+
+  // 全体停止中は wk_report / wk_gate が GLOBAL_STOPPED
+  assert.strictEqual(h.owner('wk_stop', { scope: 'global', reason: '検査停止' }).ok, true);
+  assert.strictEqual(h.ai('フギン', 'wk_report', { request_id: rid, result: 'x' }).code, 'GLOBAL_STOPPED');
+  assert.strictEqual(h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 't', what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'p'
+  }).code, 'GLOBAL_STOPPED');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 未承認（待ち）カードは wk_claim で NOT_APPROVED
+  var g1 = h.ai('フギン', 'wk_gate', {
+    request_id: rid, kind: 'deploy', target: 't1', what_changes: 'c', audit_result: 'a', rollback: 'r', content: 'p1'
+  });
+  assert.strictEqual(h.ai('フギン', 'wk_claim', { approval_id: g1.data.approval_id, content: 'p1' }).code, 'NOT_APPROVED');
+
+  // 承認後、全体停止中は wk_claim で GLOBAL_STOPPED
+  assert.strictEqual(h.owner('wk_decide', { approval_id: g1.data.approval_id, decision: 'approve', hash: g1.data.hash }).ok, true);
+  assert.strictEqual(h.owner('wk_stop', { scope: 'global', reason: '受領時全体停止' }).ok, true);
+  var clGlobal = h.ai('フギン', 'wk_claim', { approval_id: g1.data.approval_id, content: 'p1' });
+  assert.strictEqual(clGlobal.code, 'GLOBAL_STOPPED');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'global' }).ok, true);
+
+  // 単位停止中は wk_claim で UNIT_STOPPED
+  assert.strictEqual(h.owner('wk_stop', { scope: 'unit', unit_id: 'u_lms', reason: '受領時単位停止' }).ok, true);
+  var clUnit = h.ai('フギン', 'wk_claim', { approval_id: g1.data.approval_id, content: 'p1' });
+  assert.strictEqual(clUnit.code, 'UNIT_STOPPED');
+  assert.strictEqual(h.owner('wk_resume', { scope: 'unit', unit_id: 'u_lms' }).ok, true);
+
+  // 承認後に25時間経過したら wk_claim で EXPIRED
+  h.advanceMin(25 * 60);
+  var clExp = h.ai('フギン', 'wk_claim', { approval_id: g1.data.approval_id, content: 'p1' });
+  assert.strictEqual(clExp.code, 'EXPIRED');
 });
 
 console.log('\n全 ' + pass + ' 件の作業層 API・防御試験に合格しました');
