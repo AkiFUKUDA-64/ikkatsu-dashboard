@@ -2,6 +2,7 @@
 // ・画面構成: ホーム（左: 状態別依頼一覧 / 右: 詳細）、グループ（6分野）、承認箱（統合表示）、記録（履歴＋2D記憶グラフ）
 // ・スマホ下部4ボタンは「ホーム・グループ・承認箱・記録」。詳細は全画面表示。
 // ・右ペインは「判断を求める一文 → 根拠3行まで → 承認/修正/却下」の順に固定し、判断不要なら次の一手を表示。
+// ・承認箱は作業層ゲート＋既存ルール提案（変更前後比較＋送信前10秒取り消し）を表示。v78で削除したX投稿承認UIは復活させない（チャット承認が正）。
 // ・機械層表示は既存 ops_view と Ledger._judge / Ledger._observedStatus を流用（ai_aggregate.json は使わない）。
 // ・AI投稿・外部文章は必ず esc() でデータとして表示し、HTML実行しない。
 (function () {
@@ -26,12 +27,13 @@
     '稼働': 'wk-st-ok'
   };
   var GATE_LABEL = { deploy: '本番反映', delete: '削除', send: '外部送信', purchase: '購入' };
+  var RULE_UNDO_SEC = 10;
 
   var state = {
     tab: 'home',            // home | groups | approvals | records
     home: null,             // wk_home
     ops: null,              // ops_view
-    inbox: null,            // inbox (既存X投稿・ルール提案承認用)
+    inbox: null,            // inbox (既存ルール提案承認用)
     selectedReqId: '',
     selectedUnitId: '',
     detail: null,           // wk_unit
@@ -41,11 +43,12 @@
     records: null,          // wk_records
     graph: null,            // wk_graph
     recFilter: 'all',       // all | done | rejected | stopped | events
-    graphFocus: null,       // 選択中のグラフ要素説明
+    pendingRules: [],       // [{ id, label, yes, until, timer }] 送信前取り消し待ちのルール提案
     busy: false,
     notice: null,           // { cls, text }
     loadErr: ''
   };
+  var undoTick = null;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -63,6 +66,13 @@
     return s.length >= 16 ? s.slice(5, 16) : s;
   }
 
+  function isGateExpired(g) {
+    if (!g) return false;
+    if (g.expired === true || g.status === '期限切れ') return true;
+    var ms = Date.parse(String(g.expires_at || ''));
+    return !isNaN(ms) && ms < Date.now();
+  }
+
   function isMobile() {
     return window.innerWidth <= 860;
   }
@@ -72,7 +82,6 @@
   }
 
   // ---------- 機械層判定（既存 ops_view ＋ Ledger._judge / _observedStatus 流用） ----------
-  // 最終実行が予定間隔の2倍以内=動作中、2倍超〜4倍以内=遅れ、4倍超=停止、ops_observed が30分超古い=不明
   function computeMachineSummary(opsView) {
     if (!opsView || !opsView.ledger) {
       return { status: 'unknown', label: '不明', stoppedCount: null, lateCount: 0, okCount: 0, reason: 'ops_view未取得' };
@@ -111,36 +120,103 @@
     };
   }
 
-  // ---------- 既存X投稿・ルール提案の抽出（表示のみ・既存APIをそのまま呼ぶ） ----------
-  function legacyPosts() {
-    var ib = state.inbox;
-    if (!ib) return [];
-    var byId = {}, list = [];
-    (ib.sweepBatches || []).forEach(function (b) {
-      (b.posts || []).forEach(function (p) {
-        if (!p || !p.id || byId[p.id]) return;
-        if (p.status && p.status !== 'pending' && p.status !== 'waiting') return;
-        byId[p.id] = true;
-        list.push({ id: p.id, text: p.text || p.body || '', slot: b.slot || p.slot || '', kind: p.kind || 'normal', at: p.at || b.date || '' });
-      });
-    });
-    (ib.swipe || []).forEach(function (x) {
-      if (!x || x.kind !== 'post' || !x.id || byId[x.id]) return;
-      byId[x.id] = true;
-      list.push({ id: x.id, text: x.text || x.body || x.title || '', slot: x.slot || '', kind: x.postKind || 'normal', at: x.at || '' });
-    });
-    return list;
-  }
-
+  // ---------- 既存ルール提案（v78で削除済みのX投稿承認UIは復活させない） ----------
   function legacyRules() {
     var ib = state.inbox;
     if (!ib || !Array.isArray(ib.rules)) return [];
-    return ib.rules.filter(Boolean);
+    var wait = {};
+    state.pendingRules.forEach(function (p) { wait[p.id] = true; });
+    return ib.rules.filter(function (r) { return r && !wait[r.id]; });
+  }
+
+  function activePendingGates() {
+    var gates = (state.home && state.home.pending_gates) || [];
+    return gates.filter(function (g) { return g && g.status === '待ち' && !isGateExpired(g); });
   }
 
   function totalPendingApprovals() {
-    var wkCount = (state.home && state.home.pending_approvals_count) || 0;
-    return wkCount + legacyPosts().length + legacyRules().length;
+    return activePendingGates().length + legacyRules().length;
+  }
+
+  // ---------- ルール提案：送信前10秒取り消しキュー ----------
+  function queueRuleDecision(rule, yes) {
+    var label = (rule.tabName || 'ルール') + (yes ? ' に提案を書きます' : ' の提案を却下します');
+    var item = {
+      id: rule.id,
+      yes: !!yes,
+      label: label,
+      until: Date.now() + RULE_UNDO_SEC * 1000
+    };
+    item.timer = setTimeout(function () { fireRuleDecision(item); }, RULE_UNDO_SEC * 1000);
+    state.pendingRules.push(item);
+    startUndoTicker();
+    render();
+  }
+
+  function fireRuleDecision(item) {
+    state.pendingRules = state.pendingRules.filter(function (p) { return p !== item; });
+    if (!state.pendingRules.length) stopUndoTicker();
+    runAction(function () {
+      return window.api('rule_proposal_decide', { id: item.id, yes: item.yes });
+    }, item.yes ? 'ルール提案を承認してシートに書きました' : 'ルール提案を却下しました');
+  }
+
+  function undoLastRuleDecision() {
+    var item = state.pendingRules.pop();
+    if (!item) return;
+    clearTimeout(item.timer);
+    if (!state.pendingRules.length) stopUndoTicker();
+    setNotice('送信を取り消しました：' + item.label, 'ok');
+    render();
+  }
+
+  function startUndoTicker() {
+    if (undoTick) return;
+    undoTick = setInterval(function () {
+      if (!state.pendingRules.length) { stopUndoTicker(); return; }
+      var el = $('wkRuleUndoText');
+      var last = state.pendingRules[state.pendingRules.length - 1];
+      if (el && last) {
+        var left = Math.max(0, Math.ceil((last.until - Date.now()) / 1000));
+        el.textContent = last.label + '…' + left + '秒' +
+          (state.pendingRules.length > 1 ? '（ほか' + (state.pendingRules.length - 1) + '件）' : '');
+      }
+    }, 500);
+  }
+
+  function stopUndoTicker() {
+    if (undoTick) { clearInterval(undoTick); undoTick = null; }
+  }
+
+  function ruleUndoBarHtml() {
+    if (!state.pendingRules.length) return '';
+    var last = state.pendingRules[state.pendingRules.length - 1];
+    var left = Math.max(0, Math.ceil((last.until - Date.now()) / 1000));
+    return '<div class="wk-undo-bar" id="wkRuleUndoBar" role="status">' +
+      '<span id="wkRuleUndoText">' + esc(last.label) + '…' + left + '秒' +
+        (state.pendingRules.length > 1 ? '（ほか' + (state.pendingRules.length - 1) + '件）' : '') + '</span>' +
+      '<button type="button" class="wk-btn wk-btn-secondary wk-btn-sm" id="wkRuleUndoBtn">取り消す</button>' +
+    '</div>';
+  }
+
+  function ruleDiffTableHtml(r) {
+    var before = Array.isArray(r.before) ? r.before : [];
+    var after = Array.isArray(r.after) ? r.after : [];
+    var n = Math.max(before.length, after.length);
+    if (!n) return '';
+    var cols = '';
+    for (var j = 0; j < n; j++) {
+      var b = before[j] == null ? '' : before[j];
+      var a = after[j] == null ? '' : after[j];
+      var ch = String(b) !== String(a);
+      if (!r.row && !a) continue;
+      cols += '<tr class="' + (ch ? 'ch' : '') + '"><th>' + String.fromCharCode(65 + j) + '</th>' +
+        (r.row ? ('<td>' + esc(b) + '</td><td>' + (ch ? '→ ' : '') + esc(a) + '</td>') : ('<td>' + esc(a) + '</td>')) +
+      '</tr>';
+    }
+    return '<table class="ib-rule wk-rule-diff"><tr><th>列</th>' +
+      (r.row ? '<th>いま（提案時点）</th><th>変えたあと</th>' : '<th>足す行</th>') +
+      '</tr>' + cols + '</table>';
   }
 
   // ---------- API 読込 ----------
@@ -155,7 +231,6 @@
       state.home = res[0];
       state.ops = res[1];
       state.inbox = res[2];
-      // 初回または選択なしならPC時は先頭依頼を選択
       var reqs = (state.home && state.home.requests) || [];
       if (state.selectedReqId) {
         var still = reqs.some(function (r) { return r.id === state.selectedReqId; });
@@ -249,6 +324,7 @@
     if (state.loadErr) {
       h += '<div class="wk-notice wk-notice-err" role="alert">' + esc(state.loadErr) + '</div>';
     }
+    h += ruleUndoBarHtml();
     return h;
   }
 
@@ -333,31 +409,45 @@
     return h + '</div>';
   }
 
+  function gateCardHtml(g, withComment) {
+    var kindLbl = GATE_LABEL[g.kind] || g.kind;
+    var expired = isGateExpired(g);
+    var h = '<div class="wk-decision-box ' + (expired ? 'wk-dec-expired' : 'wk-dec-need') + ' wk-ap-item" data-gate-id="' + esc(g.id) + '">' +
+      '<div class="wk-dec-prompt">' +
+        (expired ? '<span class="wk-badge wk-st-stalled" style="margin-right:6px">期限切れ</span>' : '') +
+        '「' + esc(g.target) + '」の' + esc(kindLbl) + 'を承認しますか？</div>' +
+      '<ul class="wk-dec-reasons">' +
+        '<li><b>何が変わるか：</b>' + esc(g.what_changes) + '</li>' +
+        '<li><b>監査結果：</b>' + esc(g.audit_result) + '</li>' +
+        '<li><b>戻し方：</b>' + esc(g.rollback) + '</li>' +
+      '</ul>' +
+      '<div class="wk-dec-meta">ID: ' + esc(g.id) + ' ・ hash: <code>' + esc(String(g.hash || '').slice(0, 12)) + '</code> ・ 期限: ' + esc(fmtDt(g.expires_at)) + '</div>';
+    if (expired) {
+      h += '<div class="wk-expired-note">有効期限（24時間）を過ぎたため承認できません。必要ならAIから再発行してください。</div>';
+    } else {
+      if (withComment) {
+        h += '<input type="text" id="wkDecComment" class="wk-input-sm" placeholder="修正・却下時のメモ（任意）" autocomplete="off">';
+      }
+      h += '<div class="wk-dec-btns">' +
+        '<button type="button" class="wk-btn wk-btn-primary" data-decide="approve" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">承認</button>' +
+        '<button type="button" class="wk-btn wk-btn-warn" data-decide="revise" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">修正</button>' +
+        '<button type="button" class="wk-btn wk-btn-danger" data-decide="reject" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">却下</button>' +
+      '</div>';
+    }
+    return h + '</div>';
+  }
+
   // 右ペインの固定トップ：判断が必要なら「判断を求める一文 → 根拠3行 → 承認/修正/却下」、不要なら「次の一手」
-  function decisionBlockHtml(req, unit, detail) {
+  function decisionBlockHtml(req, unit) {
     var gates = (req && req.gates) || [];
-    var pendingGate = gates.filter(function (g) { return g.status === '待ち'; })[0] || null;
+    var pendingGate = gates.filter(function (g) { return g.status === '待ち' && !isGateExpired(g); })[0] ||
+      gates.filter(function (g) { return g.status === '待ち'; })[0] || null;
     var approvedNonDeploy = gates.filter(function (g) {
-      return g.status === '承認済み' && g.kind !== 'deploy' && !g.used_at;
+      return g.status === '承認済み' && g.kind !== 'deploy' && !g.used_at && !isGateExpired(g);
     })[0] || null;
 
     if (pendingGate) {
-      var kindLbl = GATE_LABEL[pendingGate.kind] || pendingGate.kind;
-      return '<div class="wk-decision-box wk-dec-need" id="wkDecisionBox">' +
-        '<div class="wk-dec-prompt">「' + esc(pendingGate.target) + '」の' + esc(kindLbl) + 'を承認しますか？</div>' +
-        '<ul class="wk-dec-reasons">' +
-          '<li><b>何が変わるか：</b>' + esc(pendingGate.what_changes) + '</li>' +
-          '<li><b>監査結果：</b>' + esc(pendingGate.audit_result) + '</li>' +
-          '<li><b>戻し方：</b>' + esc(pendingGate.rollback) + '</li>' +
-        '</ul>' +
-        '<div class="wk-dec-meta">対象: ' + esc(pendingGate.target) + ' ・ hash: <code>' + esc(String(pendingGate.hash || '').slice(0, 12)) + '</code> ・ 期限: ' + esc(fmtDt(pendingGate.expires_at)) + '</div>' +
-        '<input type="text" id="wkDecComment" class="wk-input-sm" placeholder="修正・却下時のメモ（任意）" autocomplete="off">' +
-        '<div class="wk-dec-btns">' +
-          '<button type="button" class="wk-btn wk-btn-primary" data-decide="approve" data-aid="' + esc(pendingGate.id) + '" data-hash="' + esc(pendingGate.hash) + '">承認</button>' +
-          '<button type="button" class="wk-btn wk-btn-warn" data-decide="revise" data-aid="' + esc(pendingGate.id) + '" data-hash="' + esc(pendingGate.hash) + '">修正</button>' +
-          '<button type="button" class="wk-btn wk-btn-danger" data-decide="reject" data-aid="' + esc(pendingGate.id) + '" data-hash="' + esc(pendingGate.hash) + '">却下</button>' +
-        '</div>' +
-      '</div>';
+      return '<div id="wkDecisionBox">' + gateCardHtml(pendingGate, true) + '</div>';
     }
 
     if (approvedNonDeploy) {
@@ -386,7 +476,6 @@
       '</div>';
     }
 
-    // 判断不要のとき: 次の一手を表示
     var nextLine = req ? (req.next_step || '次の処理待ち') : '新しい依頼を入力してください';
     var h = '<div class="wk-decision-box wk-dec-next" id="wkDecisionBox">' +
       '<div class="wk-next-kicker">次の一手（判断不要）</div>' +
@@ -394,7 +483,6 @@
       '<div class="wk-dec-meta">待っている相手: ' + esc(req ? req.waiting_for : 'なし') +
         (req && req.assignee ? (' ・ 担当: ' + esc(req.assignee)) : '') + '</div>';
 
-    // 振り分け待ちなら本人が代わり振り分けできる
     if (req && req.status === '振り分け待ち' && unit && unit.assignees && unit.assignees.length) {
       var cands = unit.assignees.slice();
       if (unit.id === 'u_stock' && cands.indexOf('Claude') < 0) cands.push('Claude');
@@ -444,7 +532,6 @@
     var req = reqs.filter(function (r) { return r.id === state.selectedReqId; })[0] || reqs[0] || null;
     var fCol = FIELD_COLOR[u.field] || '#64748b';
 
-    // 見出し
     h += '<div class="wk-det-head">' +
       '<div class="wk-det-title-row">' +
         '<span class="wk-fchip" style="background:' + fCol + '">' + esc(u.field) + '</span>' +
@@ -455,15 +542,12 @@
       '<div class="wk-det-sub">担当: ' + esc((u.assignees || []).join('・')) + (req ? (' ・ 依頼: ' + esc(req.id)) : '') + '</div>' +
     '</div>';
 
-    // 1. 固定トップ（判断カード or 次の一手）
-    h += decisionBlockHtml(req, u, d);
+    h += decisionBlockHtml(req, u);
 
-    // 依頼本文（選択中の依頼がある場合）
     if (req) {
       h += '<div class="wk-box"><div class="wk-box-title">依頼内容</div><div class="wk-pre">' + esc(req.body) + '</div></div>';
     }
 
-    // 2. やり取り（出来事タイムライン）
     h += '<div class="wk-box"><div class="wk-box-title">やり取り・出来事</div>';
     if (!d.events || !d.events.length) {
       h += '<div class="muted small">まだやり取りはありません</div>';
@@ -478,7 +562,6 @@
     }
     h += '</div>';
 
-    // 3. 指示欄
     h += '<div class="wk-box"><div class="wk-box-title">この単位へ指示を送る</div>' +
       '<textarea id="wkSideInput" rows="2" placeholder="' + esc(u.name) + 'への指示を入力…"></textarea>' +
       '<div class="wk-row-between">' +
@@ -486,7 +569,6 @@
         '<button type="button" class="wk-btn wk-btn-primary wk-btn-sm" id="wkSideSend" data-uid="' + esc(u.id) + '">送信</button>' +
       '</div></div>';
 
-    // 4. 関連記憶（最大10行）
     h += '<div class="wk-box"><div class="wk-box-title">関連記憶（最大10行）</div>';
     if (!d.memories || !d.memories.length) {
       h += '<div class="muted small">この単位の共有記憶はまだ登録されていません</div>';
@@ -497,7 +579,6 @@
     }
     h += '</div>';
 
-    // 5. 進捗ファイルリンク
     var pUrl = safeUrl(d.progress_url);
     h += '<div class="wk-box"><div class="wk-box-title">進捗ファイル（Drive正本）</div>';
     if (pUrl) {
@@ -510,7 +591,6 @@
     }
     h += '</div>';
 
-    // 6. 奥に日常Gemini・Claude向け「コピーして開く」
     var promptText = buildCopyPrompt(d, req);
     h += '<details class="wk-box wk-copy-fold"><summary class="wk-box-title">日常Gemini・Claude向け「コピーして開く」</summary>' +
       '<div class="muted small" style="margin:6px 0">文脈と関連記憶をクリップボードにコピーして日常チャットを開きます。</div>' +
@@ -560,41 +640,28 @@
       h += '</div></section>';
     });
     h += '</div>';
-    // モバイル詳細またはPC選択詳細がグループから開かれた場合はオーバーレイ表示
     if (state.mobileDetailOpen) {
       h += '<div class="wk-overlay-wrap">' + detailPaneHtml() + '</div>';
     }
     return h;
   }
 
-  // ---------- 画面描画：承認箱（統合表示） ----------
+  // ---------- 画面描画：承認箱（作業層ゲート＋既存ルール提案。X投稿承認はv78方針維持で非表示） ----------
   function approvalsViewHtml() {
-    var gates = (state.home && state.home.pending_gates) || [];
+    var allPending = (state.home && state.home.pending_gates) || [];
+    var activeCount = activePendingGates().length;
     var waitDone = (state.home && state.home.approved_waiting_done) || [];
-    var posts = legacyPosts();
     var rules = legacyRules();
 
     var h = '<div class="wk-approvals" id="wkApprovalsView">';
 
-    // 1. 作業層の新規ゲート
-    h += '<section class="wk-card"><h3 class="wk-card-h">作業層の承認ゲート <span class="wk-sec-cnt">' + gates.length + '件</span></h3>';
-    if (!gates.length) {
+    // 1. 作業層の新規ゲート（期限切れは承認ボタン非表示）
+    h += '<section class="wk-card"><h3 class="wk-card-h">作業層の承認ゲート <span class="wk-sec-cnt">' + activeCount + '件</span></h3>';
+    if (!allPending.length) {
       h += '<div class="muted small">待ち状態の承認カードはありません</div>';
     } else {
-      gates.forEach(function (g) {
-        h += '<div class="wk-decision-box wk-dec-need wk-ap-item">' +
-          '<div class="wk-dec-prompt">「' + esc(g.target) + '」の' + esc(g.kind_label) + 'を承認しますか？</div>' +
-          '<ul class="wk-dec-reasons">' +
-            '<li><b>何が変わるか：</b>' + esc(g.what_changes) + '</li>' +
-            '<li><b>監査結果：</b>' + esc(g.audit_result) + '</li>' +
-            '<li><b>戻し方：</b>' + esc(g.rollback) + '</li>' +
-          '</ul>' +
-          '<div class="wk-dec-meta">ID: ' + esc(g.id) + ' ・ hash: <code>' + esc(String(g.hash || '').slice(0, 12)) + '</code> ・ 期限: ' + esc(fmtDt(g.expires_at)) + '</div>' +
-          '<div class="wk-dec-btns">' +
-            '<button type="button" class="wk-btn wk-btn-primary" data-decide="approve" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">承認</button>' +
-            '<button type="button" class="wk-btn wk-btn-warn" data-decide="revise" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">修正</button>' +
-            '<button type="button" class="wk-btn wk-btn-danger" data-decide="reject" data-aid="' + esc(g.id) + '" data-hash="' + esc(g.hash) + '">却下</button>' +
-          '</div></div>';
+      allPending.forEach(function (g) {
+        h += gateCardHtml(g, false);
       });
     }
     if (waitDone.length) {
@@ -606,38 +673,24 @@
     }
     h += '</section>';
 
-    // 2. 既存 X投稿承認（既存 sp_decide API のみ呼び出し）
-    h += '<section class="wk-card"><h3 class="wk-card-h">既存：X投稿承認 <span class="wk-sec-cnt">' + posts.length + '件</span></h3>';
-    if (!posts.length) {
-      h += '<div class="muted small">承認待ちのX投稿案はありません</div>';
-    } else {
-      posts.forEach(function (p) {
-        h += '<div class="wk-legacy-card">' +
-          '<div class="wk-dec-meta">' + esc(p.slot || '投稿案') + (p.at ? (' ・ ' + esc(p.at)) : '') + '</div>' +
-          '<div class="wk-pre">' + esc(p.text) + '</div>' +
-          '<div class="wk-dec-btns">' +
-            '<button type="button" class="wk-btn wk-btn-primary wk-btn-sm" data-sp-id="' + esc(p.id) + '" data-sp-dec="approve">承認（既存API）</button>' +
-            '<button type="button" class="wk-btn wk-btn-danger wk-btn-sm" data-sp-id="' + esc(p.id) + '" data-sp-dec="reject">却下</button>' +
-          '</div></div>';
-      });
-    }
-    h += '</section>';
-
-    // 3. 既存 ルール提案承認（既存 rule_proposal_decide API のみ呼び出し）
+    // 2. 既存 ルール提案承認（変更前後比較表＋送信前10秒取り消し＋既存 rule_proposal_decide API 呼出のみ）
     h += '<section class="wk-card"><h3 class="wk-card-h">既存：ルール提案承認 <span class="wk-sec-cnt">' + rules.length + '件</span></h3>';
     if (!rules.length) {
       h += '<div class="muted small">承認待ちのルール変更提案はありません</div>';
     } else {
       rules.forEach(function (r) {
-        h += '<div class="wk-legacy-card">' +
+        h += '<div class="wk-legacy-card" data-rule-id="' + esc(r.id) + '">' +
           '<div class="wk-dec-prompt">' + esc(r.tabName || 'ルール') + (r.row ? (' ' + esc(r.row) + '行目を変更') : ' に行を追加') + '</div>' +
-          '<div class="muted small">理由: ' + esc(r.reason || '—') + ' ・ 提案元: ' + esc(r.source || '不明') + '</div>' +
+          ruleDiffTableHtml(r) +
+          '<div class="wk-rule-reason"><b>理由：</b>' + esc(r.reason || '—') + '</div>' +
+          '<div class="muted small">提案元: ' + esc(r.source || '不明') + (r.count > 1 ? ('（同じ提案 ' + esc(r.count) + '回）') : '') + ' ・ ' + esc(fmtDt(r.at)) + '</div>' +
           '<div class="wk-dec-btns">' +
-            '<button type="button" class="wk-btn wk-btn-primary wk-btn-sm" data-rp-id="' + esc(r.id) + '" data-rp-yes="1">承認して書く（既存API）</button>' +
-            '<button type="button" class="wk-btn wk-btn-danger wk-btn-sm" data-rp-id="' + esc(r.id) + '" data-rp-yes="0">却下</button>' +
+            '<button type="button" class="wk-btn wk-btn-primary wk-btn-sm" data-rp-id="' + esc(r.id) + '" data-rp-yes="1">承認して書く（10秒猶予）</button>' +
+            '<button type="button" class="wk-btn wk-btn-danger wk-btn-sm" data-rp-id="' + esc(r.id) + '" data-rp-yes="0">却下（10秒猶予）</button>' +
           '</div></div>';
       });
     }
+    h += '<div class="muted small" style="margin-top:8px">※ 懸賞のX投稿承認はチャット承認が正本（v78方針維持）のため、この画面には表示しません。</div>';
     h += '</section></div>';
     return h;
   }
@@ -650,7 +703,6 @@
     var ais = g.ais || [];
     var mems = g.memories || [];
 
-    // AI を外周リングに配置、記憶を内側リングに配置
     var aiPos = {};
     ais.forEach(function (a, i) {
       var ang = (Math.PI * 2 * i / Math.max(1, ais.length)) - Math.PI / 2;
@@ -664,7 +716,6 @@
     });
 
     var svg = '<svg class="wk-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="2D記憶共有グラフ">';
-    // AI-AI エッジ
     (g.ai_edges || []).forEach(function (e) {
       var pa = aiPos[e.a], pb = aiPos[e.b];
       if (!pa || !pb) return;
@@ -679,7 +730,6 @@
       }
     });
 
-    // AI-記憶 エッジ
     (g.ai_memory_edges || []).forEach(function (e) {
       var pa = aiPos[e.ai], pm = memPos[e.memory_id];
       if (!pa || !pm) return;
@@ -688,7 +738,6 @@
         '" stroke="#cbd5e1" stroke-width="1"' + dash + ' />';
     });
 
-    // 記憶ノード（小さい点・大きさ=使ったAI数・色=分野）
     mems.forEach(function (m) {
       var p = memPos[m.id];
       var r = 6 + Math.min(5, m.ai_count || 0) * 2.5;
@@ -698,7 +747,6 @@
         '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + r + 11).toFixed(1) + '" text-anchor="middle" font-size="10" fill="#334155">' + esc(m.id) + '</text></g>';
     });
 
-    // AIノード（大きい点）
     ais.forEach(function (a) {
       var p = aiPos[a.id];
       svg += '<g><circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="22" fill="#0f172a" stroke="#fff" stroke-width="2">' +
@@ -784,7 +832,6 @@
   }
 
   function bindEvents(root) {
-    // タブ切替
     root.querySelectorAll('[data-wktab]').forEach(function (btn) {
       btn.onclick = function () {
         state.tab = btn.dataset.wktab;
@@ -797,6 +844,7 @@
 
     if ($('wkStatAppr')) $('wkStatAppr').onclick = function () { state.tab = 'approvals'; state.mobileDetailOpen = false; render(); };
     if ($('wkReloadBtn')) $('wkReloadBtn').onclick = function () { setNotice(''); loadAll(true); };
+    if ($('wkRuleUndoBtn')) $('wkRuleUndoBtn').onclick = undoLastRuleDecision;
 
     if ($('wkGlobalStopBtn')) $('wkGlobalStopBtn').onclick = function () {
       if (!window.confirm('作業層の受け渡しを全体停止しますか？（課題同期などのタイマーは継続します）')) return;
@@ -808,7 +856,6 @@
     if ($('wkGlobalResumeBtn')) $('wkGlobalResumeBtn').onclick = resumeFn;
     if ($('wkBannerResumeBtn')) $('wkBannerResumeBtn').onclick = resumeFn;
 
-    // 新規依頼コンポーザ
     if ($('wkOpenComp')) $('wkOpenComp').onclick = function () { state.composerOpen = !state.composerOpen; render(); };
     if ($('wkCompCancel')) $('wkCompCancel').onclick = function () { state.composerOpen = false; render(); };
     if ($('wkCompSend')) $('wkCompSend').onclick = function () {
@@ -824,7 +871,6 @@
       });
     };
 
-    // 依頼選択
     root.querySelectorAll('.wk-req-row').forEach(function (row) {
       row.onclick = function () {
         if (isMobile()) state.mobileDetailOpen = true;
@@ -832,7 +878,6 @@
       };
     });
 
-    // グループから単位選択
     root.querySelectorAll('[data-open-unit]').forEach(function (card) {
       card.onclick = function () {
         var uid = card.dataset.openUnit;
@@ -848,7 +893,6 @@
 
     if ($('wkCloseMobDetail')) $('wkCloseMobDetail').onclick = function () { state.mobileDetailOpen = false; render(); };
 
-    // サイドチャット送信
     if ($('wkSideSend')) $('wkSideSend').onclick = function () {
       var uid = $('wkSideSend').dataset.uid;
       var body = ($('wkSideInput') && $('wkSideInput').value || '').trim();
@@ -858,14 +902,12 @@
       });
     };
 
-    // 代わり振り分け
     if ($('wkAssignBtn')) $('wkAssignBtn').onclick = function () {
       var rid = $('wkAssignBtn').dataset.rid;
       var asg = $('wkAssignSel') ? $('wkAssignSel').value : '';
       runAction(function () { return window.api('wk_assign', { request_id: rid, assignee: asg }); }, asg + ' へ振り分けました');
     };
 
-    // 単位停止 / 再開
     if ($('wkUnitStopBtn')) $('wkUnitStopBtn').onclick = function () {
       var uid = $('wkUnitStopBtn').dataset.uid;
       if (!window.confirm('この単位を停止しますか？')) return;
@@ -876,7 +918,6 @@
       runAction(function () { return window.api('wk_resume', { scope: 'unit', unit_id: uid }); }, '単位を再開しました');
     };
 
-    // 承認 / 修正 / 却下（hash 必須）
     root.querySelectorAll('[data-decide]').forEach(function (btn) {
       btn.onclick = function () {
         var dec = btn.dataset.decide, aid = btn.dataset.aid, hash = btn.dataset.hash;
@@ -888,7 +929,6 @@
       };
     });
 
-    // 本人実行済み（wk_done）
     if ($('wkDoneBtn')) $('wkDoneBtn').onclick = function () {
       var b = $('wkDoneBtn');
       runAction(function () { return window.api('wk_done', { approval_id: b.dataset.aid, request_id: b.dataset.rid }); }, '実行済みとして完了しました');
@@ -899,28 +939,19 @@
       };
     });
 
-    // 既存 X投稿承認（既存API sp_decide のみ呼出）
-    root.querySelectorAll('[data-sp-id]').forEach(function (btn) {
-      btn.onclick = function () {
-        var id = btn.dataset.spId, dec = btn.dataset.spDec;
-        runAction(function () { return window.api('sp_decide', { id: id, decision: dec }); }, dec === 'approve' ? 'X投稿を承認しました' : 'X投稿を却下しました');
-      };
-    });
-
-    // 既存 ルール提案承認（既存API rule_proposal_decide のみ呼出）
+    // 既存 ルール提案承認（送信前10秒取り消し付き・既存API rule_proposal_decide のみ呼出）
     root.querySelectorAll('[data-rp-id]').forEach(function (btn) {
       btn.onclick = function () {
         var id = btn.dataset.rpId, yes = btn.dataset.rpYes === '1';
-        runAction(function () { return window.api('rule_proposal_decide', { id: id, yes: yes }); }, yes ? 'ルール提案を承認しました' : 'ルール提案を却下しました');
+        var rule = legacyRules().filter(function (x) { return x.id === id; })[0];
+        if (rule) queueRuleDecision(rule, yes);
       };
     });
 
-    // 記録フィルタ
     root.querySelectorAll('[data-recf]').forEach(function (btn) {
       btn.onclick = function () { state.recFilter = btn.dataset.recf; render(); };
     });
 
-    // コピーして開く（Gemini / Claude）
     var copyText = function (url) {
       var txt = ($('wkCopyPreview') && $('wkCopyPreview').textContent) || '';
       var finish = function () {

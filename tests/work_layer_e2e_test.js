@@ -1,4 +1,10 @@
-// 合格条件 9) 実 Chrome CDP E2E 検証（幅 390px / 1280px 横はみ出しゼロ・作業層全画面・XSS防止・既存全タブ回帰）
+// 合格条件 9＋レビュー強化 E2E 検証（実 Chrome CDP）
+// ・幅 390px（固定値 390 比較）と 1280px（固定値 1280 比較）で横はみ出しゼロ
+// ・作業層の承認ボタン・全停止ボタン・全体再開ボタン・単位停止/再開ボタンを実クリック検証
+// ・期限切れカードの承認ボタン非表示を確認
+// ・既存ルール提案の変更前後比較表＋送信前取り消し（取り消すボタンでAPI未送信）を確認
+// ・v78で削除したX投稿承認UIが復活していないことを確認
+// ・XSS遮断＆既存全17タブ回帰＆コンソール/ページエラー0件
 // 実行: node tests/work_layer_e2e_test.js
 'use strict';
 const http = require('http');
@@ -17,13 +23,13 @@ const CHROME = process.env.CHROME ||
 
 const OWNER_KEY = 'a'.repeat(96);
 
-// 実 作業層.js を載せた偽 GAS サーバーを構築
 function makeServerBackend() {
   const g = makeGas();
   const ctx = g.ctx;
-  const nowMs = Date.parse('2026-12-31T10:00:00+09:00');
+  let nowMs = Date.parse('2026-12-31T10:00:00+09:00');
   const spreadsheets = {};
   const legacyCalls = [];
+  const workCalls = [];
 
   const RealDate = Date;
   function FakeDate() {
@@ -41,10 +47,12 @@ function makeServerBackend() {
   function makeSheet(name) {
     const rows = [];
     return {
+      _rows: rows,
       getName: () => name,
       getLastRow: () => rows.length,
       appendRow: (arr) => rows.push(arr.slice()),
       getRange: (r, c, nr, nc) => ({
+        setNumberFormat: () => {},
         getValues: () => {
           const out = [];
           for (let i = 0; i < nr; i++) {
@@ -80,7 +88,8 @@ function makeServerBackend() {
       g.files[id] = f;
       return ss;
     },
-    openById: (id) => spreadsheets[id]
+    openById: (id) => spreadsheets[id],
+    flush: () => {}
   };
   ctx.UrlFetchApp = { fetch: () => ({ getResponseCode: () => 200 }) };
   ctx.DriveApp.getFoldersByName = (name) => {
@@ -94,7 +103,8 @@ function makeServerBackend() {
   g.props['WORK_KEY_フギン'] = 'E2E_KEY_HUGIN_' + '2'.repeat(24);
   ctx.wkInit();
 
-  // 架空データ投入（XSS ペイロード込み・承認待ちカード・通常進行中依頼・共有記憶）
+  // 架空データ投入:
+  // 1) 有効な承認カード（XSS ペイロード含む）
   ctx.wkMemory({ unit_id: 'u_ikkatsu', summary: '画面変更は幅390pxと1280pxで確認する', body: '架空記憶' }, 'ムニン');
   const sub1 = ctx.wkSubmit({ unit_id: 'u_ikkatsu', body: '【架空】テスト反映承認 <img src=x onerror="window.__xss=1">' });
   ctx.wkRoute({ request_id: sub1.request.id, assignee: 'フギン' }, 'ムニン');
@@ -107,14 +117,29 @@ function makeServerBackend() {
     rollback: 'git revert で1手順復元',
     content: 'e2e-v79'
   }, 'フギン');
+
+  // 2) 期限切れ承認カード（25時間前に発行された状態を作る）
+  const subExp = ctx.wkSubmit({ unit_id: 'u_board', body: '【架空】期限切れカード表示確認' });
+  ctx.wkRoute({ request_id: subExp.request.id, assignee: 'フギン' }, 'ムニン');
+  const savedNow = nowMs;
+  nowMs = savedNow - 26 * 3600 * 1000;
+  const gateExp = ctx.wkGate({
+    request_id: subExp.request.id,
+    kind: 'deploy',
+    target: 'expired-deploy-card',
+    what_changes: '期限切れ検証',
+    audit_result: '監査OK',
+    rollback: '戻し方',
+    content: 'exp-v1'
+  }, 'フギン');
+  nowMs = savedNow;
+
+  // 3) 通常のソロ稼働依頼
   const sub2 = ctx.wkSubmit({ unit_id: 'u_lms', body: '【架空】ソロ稼働テスト依頼' });
   assert.ok(sub2.ok);
 
-  let legacyPostsState = [
-    { id: 'sp_e2e_1', text: '【架空】既存X投稿承認テスト <img src=x onerror="window.__xss=3">', slot: 'morning', kind: 'normal', status: 'pending' }
-  ];
   let legacyRulesState = [
-    { id: 'rp_e2e_1', key: 'rule:rp_e2e_1', tabName: 'LMS除外', row: 2, before: ['A'], after: ['B'], reason: '【架空】重複除外', source: 'フギン', count: 1, at: '2026-12-31T09:00:00+09:00' }
+    { id: 'rp_e2e_1', key: 'rule:rp_e2e_1', tabName: 'LMS除外', row: 2, before: ['旧キーワード', 'ON'], after: ['新キーワード', 'OFF'], reason: '【架空】重複除外', source: 'フギン', count: 1, at: '2026-12-31T09:00:00+09:00' }
   ];
 
   const opsViewData = () => {
@@ -146,7 +171,7 @@ function makeServerBackend() {
     const a = body.action, p = body.params || {};
     const ok = (d) => ({ ok: true, data: d });
 
-    // 作業層 本人用 10 API
+    if (a.startsWith('wk_')) workCalls.push({ action: a, params: p });
     if (a === 'wk_home') return ok(ctx.wkHome(p));
     if (a === 'wk_unit') return ok(ctx.wkUnit(p));
     if (a === 'wk_submit') return ok(ctx.wkSubmit(p));
@@ -158,19 +183,14 @@ function makeServerBackend() {
     if (a === 'wk_graph') return ok(ctx.wkGraph(p));
     if (a === 'wk_records') return ok(ctx.wkRecords(p));
 
-    // 既存 API 模擬（全タブ回帰確認用）
     if (a === 'ops_view') return ok(opsViewData());
     if (a === 'inbox') return ok({
       meetings: [], reportActions: [], rules: legacyRulesState, sweepWon: [], tbIssues: [], opsAnomalies: [],
       aiJudge: 0, aiMaybe: 0, hidden: [], errors: [],
-      sweepBatches: [{ batchId: 'b1', slot: 'morning', date: '2026-12-31', posts: legacyPostsState, candidates: [] }],
+      // X投稿データがあっても承認箱に復活表示されないことを検証する
+      sweepBatches: [{ batchId: 'b1', slot: 'morning', date: '2026-12-31', posts: [{ id: 'sp_hidden_1', text: 'チャット承認専用のため非表示', status: 'pending' }], candidates: [] }],
       swipe: legacyRulesState.map((r) => Object.assign({ kind: 'rule' }, r))
     });
-    if (a === 'sp_decide') {
-      legacyCalls.push({ action: a, params: p });
-      legacyPostsState = legacyPostsState.filter((x) => x.id !== p.id);
-      return ok({ ok: true, id: p.id, decision: p.decision });
-    }
     if (a === 'rule_proposal_decide') {
       legacyCalls.push({ action: a, params: p });
       legacyRulesState = legacyRulesState.filter((x) => x.id !== p.id);
@@ -216,7 +236,7 @@ function makeServerBackend() {
     return ok({});
   }
 
-  return { handle, legacyCalls, gate1 };
+  return { handle, legacyCalls, workCalls, gate1, gateExp };
 }
 
 const MIME = {
@@ -267,7 +287,6 @@ function startServer(backend) {
   });
 }
 
-// 最小 CDP クライアント（Node 22 標準 WebSocket 利用）
 async function launchChrome(url) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wk-e2e-'));
   const proc = spawn(CHROME, [
@@ -363,36 +382,37 @@ async function waitFor(fn, timeoutMs) {
     await chrome.setViewport(1280, 800);
     await chrome.send('Page.navigate', { url });
     await waitFor(() => chrome.evalJs(`location.origin.startsWith('http://127.0.0.1') && document.readyState === 'complete'`));
-    // ログイン済みセッションを投入して再読込
     await chrome.evalJs(`localStorage.setItem('ikkatsu_session', JSON.stringify({ key: '${OWNER_KEY}', exp: Date.now() + 86400000 }));`);
     await chrome.send('Page.reload', { ignoreCache: true });
     await waitFor(() => chrome.evalJs(`!!document.getElementById('home') && !document.getElementById('home').classList.contains('hidden')`));
+    // window.confirm を自動許可にして停止ボタンを実操作する
+    await chrome.evalJs(`window.confirm = () => true;`);
 
-    const checkNoOverflow = async (label) => {
+    // 固定値（390 または 1280）と厳密比較する横はみ出し検査
+    const checkNoOverflow = async (expectedWidth, label) => {
       const m = await chrome.evalJs(`({ inner: window.innerWidth, scroll: document.documentElement.scrollWidth })`);
-      console.log(`  [layout] ${label}: innerWidth=${m.inner} scrollWidth=${m.scroll}`);
-      assert.ok(m.scroll <= m.inner, `横はみ出し検知 (${label}): scrollWidth=${m.scroll} > innerWidth=${m.inner}`);
+      assert.strictEqual(m.inner, expectedWidth, `viewport幅不一致 (${label}): innerWidth=${m.inner} !== ${expectedWidth}`);
+      assert.ok(m.scroll <= expectedWidth, `横はみ出し検知 (${label}): scrollWidth=${m.scroll} > ${expectedWidth}`);
       return m;
     };
 
     // --- 1280px デスクトップ検証 ---
-    await checkNoOverflow('1280px ホーム(既存)');
+    await checkNoOverflow(1280, '1280px ホーム(既存)');
     await chrome.evalJs(`document.querySelector('#menu button[data-page="作業層"]').click();`);
-    await waitFor(() => chrome.evalJs(`document.querySelectorAll('#workPage .wk-req-row').length >= 2`));
+    await waitFor(() => chrome.evalJs(`document.querySelectorAll('#workPage .wk-req-row').length >= 3`));
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkDecisionBox')`));
 
-    // 上部バー: 承認待ち件数・停止中の機械件数・全停止ボタン
     const topInfo = await chrome.evalJs(`({
       appr: document.getElementById('wkStatAppr')?.textContent,
       mach: document.getElementById('wkStatMach')?.textContent,
       stopBtn: !!document.getElementById('wkGlobalStopBtn'),
       xss: window.__xss || null
     })`);
-    console.log('  [1280px 作業層トップ]', JSON.stringify(topInfo));
-    assert.ok(topInfo.appr.includes('3'), '承認待ち件数（新規1+既存X1+既存ルール1=3）');
-    assert.ok(topInfo.mach.includes('停止中の機械: 1件'), '既存ops_view判定で停止中の機械1件');
+    // 承認待ち件数は有効な新規1 + 既存ルール1 = 2件（期限切れ1とX投稿は含めない）
+    assert.ok(topInfo.appr.includes('2'), '承認待ち件数は有効分のみ2件: ' + topInfo.appr);
+    assert.ok(topInfo.mach.includes('停止中の機械: 1件'));
     assert.strictEqual(topInfo.stopBtn, true);
-    assert.strictEqual(topInfo.xss, null, 'XSSが実行されていないこと');
+    assert.strictEqual(topInfo.xss, null);
 
     // 右ペインの固定順: 判断を求める一文 → 根拠3行 → 承認/修正/却下
     const decCheck = await chrome.evalJs(`(() => {
@@ -400,64 +420,95 @@ async function waitFor(fn, timeoutMs) {
       const p = box.querySelector('.wk-dec-prompt');
       const reasons = box.querySelectorAll('.wk-dec-reasons li');
       const btns = Array.from(box.querySelectorAll('.wk-dec-btns button')).map(b => b.textContent.trim());
-      return { prompt: p ? p.textContent : '', reasonCount: reasons.length, btns, orderOk: p.compareDocumentPosition(reasons[0]) === 4 && reasons[2].compareDocumentPosition(box.querySelector('.wk-dec-btns')) === 4 };
+      return { reasonCount: reasons.length, btns, orderOk: p.compareDocumentPosition(reasons[0]) === 4 && reasons[2].compareDocumentPosition(box.querySelector('.wk-dec-btns')) === 4 };
     })()`);
-    console.log('  [1280px 右ペイン判断カード]', JSON.stringify(decCheck));
     assert.strictEqual(decCheck.reasonCount, 3);
     assert.deepStrictEqual(decCheck.btns, ['承認', '修正', '却下']);
     assert.strictEqual(decCheck.orderOk, true);
-    await checkNoOverflow('1280px 作業層ホーム(2ペイン)');
+    await checkNoOverflow(1280, '1280px 作業層ホーム');
 
-    // グループ一覧（6分野・22単位）
-    await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="groups"]').click();`);
-    await waitFor(() => chrome.evalJs(`document.querySelectorAll('.wk-unit-card').length === 22`));
-    const grpInfo = await chrome.evalJs(`({ fields: document.querySelectorAll('.wk-field-h').length, units: document.querySelectorAll('.wk-unit-card').length })`);
-    console.log('  [1280px グループ一覧]', JSON.stringify(grpInfo));
-    assert.strictEqual(grpInfo.fields, 6);
-    assert.strictEqual(grpInfo.units, 22);
-    await checkNoOverflow('1280px 作業層グループ');
-
-    // 承認箱（新規ゲート＋既存X投稿＋既存ルール提案）＋ 既存API呼出検証
+    // 実操作1: 承認箱で X投稿UI非復活・期限切れボタン非表示・ルール前後比較＋10秒取り消し・作業層承認ボタン実クリック
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="approvals"]').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkApprovalsView')`));
-    await checkNoOverflow('1280px 作業層承認箱');
-    await chrome.evalJs(`document.querySelector('[data-sp-id="sp_e2e_1"][data-sp-dec="approve"]').click();`);
-    await waitFor(() => chrome.evalJs(`!document.querySelector('[data-sp-id="sp_e2e_1"]')`));
-    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_e2e_1"][data-rp-yes="1"]').click();`);
-    await waitFor(() => chrome.evalJs(`!document.querySelector('[data-rp-id="rp_e2e_1"]')`));
-    assert.ok(backend.legacyCalls.some((c) => c.action === 'sp_decide' && c.params.id === 'sp_e2e_1'));
-    assert.ok(backend.legacyCalls.some((c) => c.action === 'rule_proposal_decide' && c.params.id === 'rp_e2e_1'));
+    await checkNoOverflow(1280, '1280px 作業層承認箱');
 
-    // 記録＋2D記憶グラフ（使用記録なしのとき「未計測」表示・0と表示しない）
+    const apCheck = await chrome.evalJs(`(() => {
+      const hasXBtn = !!document.querySelector('[data-sp-id]');
+      const expCard = document.querySelector('[data-gate-id="${backend.gateExp.approval_id}"]');
+      const expHasBtn = expCard ? !!expCard.querySelector('[data-decide]') : true;
+      const expText = expCard ? expCard.textContent : '';
+      const diffTable = document.querySelector('.wk-rule-diff');
+      const diffText = diffTable ? diffTable.textContent : '';
+      return { hasXBtn, expHasBtn, expHasLabel: expText.includes('期限切れ'), hasDiff: !!diffTable && diffText.includes('旧キーワード') && diffText.includes('新キーワード') };
+    })()`);
+    console.log('  [承認箱チェック]', JSON.stringify(apCheck));
+    assert.strictEqual(apCheck.hasXBtn, false, 'v78で削除したX投稿承認UIを復活させないこと');
+    assert.strictEqual(apCheck.expHasBtn, false, '期限切れカードに承認ボタンを出さないこと');
+    assert.strictEqual(apCheck.expHasLabel, true, '期限切れ表示があること');
+    assert.strictEqual(apCheck.hasDiff, true, 'ルール提案に変更前後比較表があること');
+
+    // ルール提案ボタン押下 → 10秒取り消しバー表示 → 取り消す押下でAPI未送信のまま戻る
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_e2e_1"][data-rp-yes="1"]').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkRuleUndoBar')`));
+    await chrome.evalJs(`document.getElementById('wkRuleUndoBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkRuleUndoBar') && !!document.querySelector('[data-rp-id="rp_e2e_1"]')`));
+    assert.strictEqual(backend.legacyCalls.length, 0, '送信前取り消しで rule_proposal_decide が呼ばれないこと');
+
+    // 作業層の承認ボタンを実クリック → wk_decide が hash 付きで呼ばれ、承認カードが消える
+    await chrome.evalJs(`document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]').click();`);
+    await waitFor(() => chrome.evalJs(`!document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_decide' && c.params.approval_id === backend.gate1.approval_id && c.params.hash === backend.gate1.hash));
+
+    // 実操作2: 全停止ボタン → バナー表示 → 全体再開ボタン → バナー消失
+    await chrome.evalJs(`document.getElementById('wkGlobalStopBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkGlobalStopBanner')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_stop' && c.params.scope === 'global'));
+    await chrome.evalJs(`document.getElementById('wkBannerResumeBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkGlobalStopBanner') && !!document.getElementById('wkGlobalStopBtn')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_resume' && c.params.scope === 'global'));
+
+    // 実操作3: ホームで単位停止ボタン → 単位再開ボタン
+    await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="home"]').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitStopBtn')`));
+    await chrome.evalJs(`document.getElementById('wkUnitStopBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitResumeBtn')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_stop' && c.params.scope === 'unit'));
+    await chrome.evalJs(`document.getElementById('wkUnitResumeBtn').click();`);
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkUnitResumeBtn') && !!document.getElementById('wkUnitStopBtn')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_resume' && !!c.params.unit_id));
+
+    // グループ一覧（6分野・22単位）＆記録＋2D記憶グラフ
+    await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="groups"]').click();`);
+    await waitFor(() => chrome.evalJs(`document.querySelectorAll('.wk-unit-card').length === 22`));
+    assert.strictEqual(await chrome.evalJs(`document.querySelectorAll('.wk-field-h').length`), 6);
+    await checkNoOverflow(1280, '1280px 作業層グループ');
+
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="records"]').click();`);
     await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-svg')`));
-    const graphText = await chrome.evalJs(`document.getElementById('wkRecordsView').textContent`);
-    assert.ok(graphText.includes('未計測'), '使用記録なしの間は「未計測」と表示すること');
-    await checkNoOverflow('1280px 作業層記録・2D記憶グラフ');
+    assert.ok((await chrome.evalJs(`document.getElementById('wkRecordsView').textContent`)).includes('未計測'));
+    await checkNoOverflow(1280, '1280px 作業層記録');
 
-    // --- 390px スマホ幅検証 ---
+    // --- 390px スマホ幅検証（固定値 390 比較） ---
     await chrome.setViewport(390, 844);
     await chrome.evalJs(`document.querySelector('.wk-nav-bottom [data-wktab="home"]').click();`);
     await waitFor(() => chrome.evalJs(`document.querySelectorAll('.wk-nav-bottom .wk-nav-btn').length === 4`));
     const mobNavLabels = await chrome.evalJs(`Array.from(document.querySelectorAll('.wk-nav-bottom .wk-nav-btn')).map(b => b.textContent.replace(/\\d+$/, '').trim())`);
-    console.log('  [390px 下部4ボタン]', JSON.stringify(mobNavLabels));
     assert.deepStrictEqual(mobNavLabels, ['ホーム', 'グループ', '承認箱', '記録']);
-    await checkNoOverflow('390px 作業層ホーム');
+    await checkNoOverflow(390, '390px 作業層ホーム');
 
-    // モバイル詳細全画面表示
     await chrome.evalJs(`document.querySelector('#workPage .wk-req-row').click();`);
     await waitFor(() => chrome.evalJs(`document.getElementById('wkRightPane').classList.contains('mobile-open')`));
-    await checkNoOverflow('390px 作業層詳細(全画面)');
+    await checkNoOverflow(390, '390px 作業層詳細(全画面)');
     await chrome.evalJs(`document.getElementById('wkCloseMobDetail').click();`);
     await waitFor(() => chrome.evalJs(`!document.getElementById('wkRightPane').classList.contains('mobile-open')`));
 
     for (const tab of ['groups', 'approvals', 'records']) {
       await chrome.evalJs(`document.querySelector('.wk-nav-bottom [data-wktab="${tab}"]').click();`);
       await new Promise((r) => setTimeout(r, 150));
-      await checkNoOverflow('390px 作業層 ' + tab);
+      await checkNoOverflow(390, '390px 作業層 ' + tab);
     }
 
-    // --- 既存全タブ回帰検証（390px & 1280px） ---
+    // --- 既存全17タブ回帰検証（390px & 1280px 固定値比較） ---
     const existingPages = [
       { sel: '#menuHome', name: 'ホーム' },
       { sel: '#menu button[data-page="会議"]', name: '会議' },
@@ -483,12 +534,12 @@ async function waitFor(fn, timeoutMs) {
       for (const p of existingPages) {
         await chrome.evalJs(`document.querySelector('${p.sel}').click();`);
         await new Promise((r) => setTimeout(r, 80));
-        await checkNoOverflow(`${vp.w}px 既存:${p.name}`);
+        await checkNoOverflow(vp.w, `${vp.w}px 既存:${p.name}`);
       }
     }
 
     assert.strictEqual(chrome.errors.length, 0, 'コンソール/ページエラーあり: ' + chrome.errors.join(' | '));
-    console.log('\n[PASS] 9) 幅390px・1280px横はみ出しゼロ＆作業層全画面＆既存全17タブ回帰＆XSS遮断（エラー0件）');
+    console.log('\n[PASS] 9) 幅390px/1280px固定値比較・承認/停止/再開ボタン実操作・期限切れ非表示・ルール比較&取り消し・X投稿非復活・既存全17タブ回帰（エラー0件）');
   } finally {
     if (chrome) await chrome.close();
     server.close();

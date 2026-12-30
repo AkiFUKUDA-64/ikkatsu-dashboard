@@ -907,6 +907,13 @@ button.wk-pill { cursor: pointer; }
 
 .wk-decision-box { border-radius: 10px; padding: 12px; margin-bottom: 12px; border: 1px solid #e2e8f0; }
 .wk-dec-need { background: #fffbeb; border-color: #f59e0b; }
+.wk-dec-expired { background: #f8fafc; border-color: #cbd5e1; color: #475569; }
+.wk-expired-note { font-size: 12px; color: #9a3412; font-weight: 600; margin-top: 4px; }
+.wk-undo-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+               background: #1e293b; color: #fff; padding: 9px 12px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; }
+.wk-rule-diff { width: 100%; margin: 6px 0 8px; table-layout: fixed; }
+.wk-rule-diff td, .wk-rule-diff th { overflow-wrap: anywhere; }
+.wk-rule-reason { font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; }
 .wk-dec-stop { background: #fef2f2; border-color: #f87171; }
 .wk-dec-next { background: #f0f9ff; border-color: #bae6fd; }
 .wk-dec-prompt { font-size: 15px; font-weight: 700; line-height: 1.45; margin-bottom: 8px; overflow-wrap: anywhere; }
