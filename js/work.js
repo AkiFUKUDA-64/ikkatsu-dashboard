@@ -27,7 +27,7 @@
     '稼働': 'wk-st-ok'
   };
   var GATE_LABEL = { deploy: '本番反映', delete: '削除', send: '外部送信', purchase: '購入' };
-  var RULE_UNDO_SEC = 10;
+  var ruleUndoMs = 10000;
 
   var state = {
     tab: 'home',            // home | groups | approvals | records
@@ -44,6 +44,9 @@
     graph: null,            // wk_graph
     recFilter: 'all',       // all | done | rejected | stopped | events
     pendingRules: [],       // [{ id, label, yes, until, timer }] 送信前取り消し待ちのルール提案
+    ruleSendQueue: [],      // 猶予満了後に順次送信する FIFO キュー（連続判断で2件目以降を落とさない）
+    ruleInflight: {},       // 送信中ルールID
+    ruleSending: false,
     busy: false,
     notice: null,           // { cls, text }
     loadErr: ''
@@ -126,6 +129,8 @@
     if (!ib || !Array.isArray(ib.rules)) return [];
     var wait = {};
     state.pendingRules.forEach(function (p) { wait[p.id] = true; });
+    state.ruleSendQueue.forEach(function (p) { wait[p.id] = true; });
+    Object.keys(state.ruleInflight).forEach(function (k) { if (state.ruleInflight[k]) wait[k] = true; });
     return ib.rules.filter(function (r) { return r && !wait[r.id]; });
   }
 
@@ -138,27 +143,55 @@
     return activePendingGates().length + legacyRules().length;
   }
 
-  // ---------- ルール提案：送信前10秒取り消しキュー ----------
+  // ---------- ルール提案：送信前10秒取り消し＋順次送信FIFOキュー ----------
   function queueRuleDecision(rule, yes) {
     var label = (rule.tabName || 'ルール') + (yes ? ' に提案を書きます' : ' の提案を却下します');
     var item = {
       id: rule.id,
       yes: !!yes,
       label: label,
-      until: Date.now() + RULE_UNDO_SEC * 1000
+      until: Date.now() + ruleUndoMs
     };
-    item.timer = setTimeout(function () { fireRuleDecision(item); }, RULE_UNDO_SEC * 1000);
+    item.timer = setTimeout(function () { enqueueRuleSend(item); }, ruleUndoMs);
     state.pendingRules.push(item);
     startUndoTicker();
     render();
   }
 
-  function fireRuleDecision(item) {
+  function enqueueRuleSend(item) {
     state.pendingRules = state.pendingRules.filter(function (p) { return p !== item; });
     if (!state.pendingRules.length) stopUndoTicker();
-    runAction(function () {
-      return window.api('rule_proposal_decide', { id: item.id, yes: item.yes });
-    }, item.yes ? 'ルール提案を承認してシートに書きました' : 'ルール提案を却下しました');
+    state.ruleSendQueue.push(item);
+    render();
+    drainRuleSendQueue();
+  }
+
+  function drainRuleSendQueue() {
+    if (state.ruleSending || !state.ruleSendQueue.length) return;
+    var item = state.ruleSendQueue.shift();
+    state.ruleSending = true;
+    state.ruleInflight[item.id] = true;
+    window.api('rule_proposal_decide', { id: item.id, yes: item.yes }).then(function (r) {
+      delete state.ruleInflight[item.id];
+      state.ruleSending = false;
+      if (!r || r.ok === false) {
+        throw new Error((r && r.error) || 'ルール提案を処理できませんでした');
+      }
+      setNotice((item.yes ? 'ルール提案を承認してシートに書きました：' : 'ルール提案を却下しました：') + item.label, 'ok');
+      if (state.ruleSendQueue.length) {
+        render();
+        drainRuleSendQueue();
+      } else {
+        loadAll(true);
+      }
+    }).catch(function (err) {
+      delete state.ruleInflight[item.id];
+      state.ruleSending = false;
+      if (err && err.auth && window.App) { App.showLogin('ログインの期限が切れました。もう一度ログインしてください。'); return; }
+      setNotice('ルール提案の処理に失敗しました（' + item.label + '）: ' + ((err && err.message) || '不明なエラー'), 'error');
+      render();
+      if (state.ruleSendQueue.length) drainRuleSendQueue();
+    });
   }
 
   function undoLastRuleDecision() {
@@ -412,18 +445,21 @@
   function gateCardHtml(g, withComment) {
     var kindLbl = GATE_LABEL[g.kind] || g.kind;
     var expired = isGateExpired(g);
+    var noContent = g.has_content === false;
     var h = '<div class="wk-decision-box ' + (expired ? 'wk-dec-expired' : 'wk-dec-need') + ' wk-ap-item" data-gate-id="' + esc(g.id) + '">' +
       '<div class="wk-dec-prompt">' +
         (expired ? '<span class="wk-badge wk-st-stalled" style="margin-right:6px">期限切れ</span>' : '') +
+        (noContent ? '<span class="wk-badge wk-st-stalled" style="margin-right:6px">中身なし</span>' : '') +
         '「' + esc(g.target) + '」の' + esc(kindLbl) + 'を承認しますか？</div>' +
       '<ul class="wk-dec-reasons">' +
         '<li><b>何が変わるか：</b>' + esc(g.what_changes) + '</li>' +
         '<li><b>監査結果：</b>' + esc(g.audit_result) + '</li>' +
         '<li><b>戻し方：</b>' + esc(g.rollback) + '</li>' +
       '</ul>' +
-      '<div class="wk-dec-meta">ID: ' + esc(g.id) + ' ・ hash: <code>' + esc(String(g.hash || '').slice(0, 12)) + '</code> ・ 期限: ' + esc(fmtDt(g.expires_at)) + '</div>';
+      '<div class="wk-dec-meta">ID: ' + esc(g.id) + ' ・ hash: <code>' + esc(String(g.hash || '').slice(0, 12)) + '</code> ・ 期限: ' + esc(fmtDt(g.expires_at)) + (noContent ? ' ・ <b>中身未添付</b>' : '') + '</div>';
     if (expired) {
-      h += '<div class="wk-expired-note">有効期限（24時間）を過ぎたため承認できません。必要ならAIから再発行してください。</div>';
+      h += '<div class="wk-expired-note">有効期限（24時間）を過ぎたため承認できません。「再作業へ戻す」か、AIからの再発行で再開できます。</div>' +
+        '<div class="wk-dec-btns"><button type="button" class="wk-btn wk-btn-secondary wk-btn-sm" data-reopen-rid="' + esc(g.request_id) + '">再作業へ戻す</button></div>';
     } else {
       if (withComment) {
         h += '<input type="text" id="wkDecComment" class="wk-input-sm" placeholder="修正・却下時のメモ（任意）" autocomplete="off">';
@@ -939,6 +975,13 @@
       };
     });
 
+    root.querySelectorAll('[data-reopen-rid]').forEach(function (btn) {
+      btn.onclick = function () {
+        var rid = btn.dataset.reopenRid;
+        runAction(function () { return window.api('wk_assign', { request_id: rid, reopen_expired: true }); }, '期限切れの依頼を再作業へ戻しました');
+      };
+    });
+
     // 既存 ルール提案承認（送信前10秒取り消し付き・既存API rule_proposal_decide のみ呼出）
     root.querySelectorAll('[data-rp-id]').forEach(function (btn) {
       btn.onclick = function () {
@@ -975,6 +1018,11 @@
     state.busy = true;
     fn().then(function (res) {
       state.busy = false;
+      if (res && res.ok === false) {
+        setNotice((res.error) || '処理に失敗しました', 'error');
+        render();
+        return;
+      }
       if (after) after(res);
       setNotice(okMsg, 'ok');
       return loadAll(true);
@@ -992,6 +1040,7 @@
       setNotice('');
       loadAll(false);
     },
-    _computeMachineSummary: computeMachineSummary
+    _computeMachineSummary: computeMachineSummary,
+    _setRuleUndoMs: function (ms) { ruleUndoMs = Math.max(0, Number(ms) || 0); }
   };
 })();

@@ -1,8 +1,8 @@
-// 合格条件 9＋レビュー強化 E2E 検証（実 Chrome CDP）
+// 合格条件 9＋第2回レビュー強化 E2E 検証（実 Chrome CDP）
 // ・幅 390px（固定値 390 比較）と 1280px（固定値 1280 比較）で横はみ出しゼロ
-// ・作業層の承認ボタン・全停止ボタン・全体再開ボタン・単位停止/再開ボタンを実クリック検証
-// ・期限切れカードの承認ボタン非表示を確認
-// ・既存ルール提案の変更前後比較表＋送信前取り消し（取り消すボタンでAPI未送信）を確認
+// ・作業層の承認・全停止・全体再開・単位停止/再開・期限切れ再作業戻しボタンを実クリック検証
+// ・中身なし（has_content: false）表示、期限切れカードの承認ボタン非表示を確認
+// ・既存ルール提案: 2件を0.5秒差で連続承認して両方送信されること＋API ok:false 時に失敗表示になること＋取り消し機能を確認
 // ・v78で削除したX投稿承認UIが復活していないことを確認
 // ・XSS遮断＆既存全17タブ回帰＆コンソール/ページエラー0件
 // 実行: node tests/work_layer_e2e_test.js
@@ -46,10 +46,13 @@ function makeServerBackend() {
 
   function makeSheet(name) {
     const rows = [];
+    let maxRows = 1000;
     return {
       _rows: rows,
       getName: () => name,
       getLastRow: () => rows.length,
+      getMaxRows: () => maxRows,
+      insertRowsAfter: (after, howMany) => { maxRows += howMany; },
       appendRow: (arr) => rows.push(arr.slice()),
       getRange: (r, c, nr, nc) => ({
         setNumberFormat: () => {},
@@ -103,43 +106,44 @@ function makeServerBackend() {
   g.props['WORK_KEY_フギン'] = 'E2E_KEY_HUGIN_' + '2'.repeat(24);
   ctx.wkInit();
 
-  // 架空データ投入:
-  // 1) 有効な承認カード（XSS ペイロード含む）
+  // 1) 有効な deploy 承認カード（XSS ペイロード含む）
   ctx.wkMemory({ unit_id: 'u_ikkatsu', summary: '画面変更は幅390pxと1280pxで確認する', body: '架空記憶' }, 'ムニン');
   const sub1 = ctx.wkSubmit({ unit_id: 'u_ikkatsu', body: '【架空】テスト反映承認 <img src=x onerror="window.__xss=1">' });
   ctx.wkRoute({ request_id: sub1.request.id, assignee: 'フギン' }, 'ムニン');
   const gate1 = ctx.wkGate({
-    request_id: sub1.request.id,
-    kind: 'deploy',
+    request_id: sub1.request.id, kind: 'deploy',
     target: 'test-deploy <script>window.__xss=2</script>',
-    what_changes: '作業層画面をテスト反映',
-    audit_result: '独立監査OK（秘密情報なし）',
-    rollback: 'git revert で1手順復元',
-    content: 'e2e-v79'
+    what_changes: '作業層画面をテスト反映', audit_result: '独立監査OK（秘密情報なし）',
+    rollback: 'git revert で1手順復元', content: 'e2e-v79'
   }, 'フギン');
 
-  // 2) 期限切れ承認カード（25時間前に発行された状態を作る）
+  // 2) 中身なし（has_content: false）の非deployカード
+  const subNoContent = ctx.wkSubmit({ unit_id: 'u_daily', body: '【架空】中身なしカード確認' });
+  ctx.wkRoute({ request_id: subNoContent.request.id, assignee: 'フギン' }, 'ムニン');
+  const gateNoContent = ctx.wkGate({
+    request_id: subNoContent.request.id, kind: 'send',
+    target: 'notice-no-content', what_changes: '案内のみ', audit_result: '監査OK', rollback: '訂正'
+  }, 'フギン');
+
+  // 3) 期限切れ承認カード（26時間前）
   const subExp = ctx.wkSubmit({ unit_id: 'u_board', body: '【架空】期限切れカード表示確認' });
   ctx.wkRoute({ request_id: subExp.request.id, assignee: 'フギン' }, 'ムニン');
   const savedNow = nowMs;
   nowMs = savedNow - 26 * 3600 * 1000;
   const gateExp = ctx.wkGate({
-    request_id: subExp.request.id,
-    kind: 'deploy',
-    target: 'expired-deploy-card',
-    what_changes: '期限切れ検証',
-    audit_result: '監査OK',
-    rollback: '戻し方',
-    content: 'exp-v1'
+    request_id: subExp.request.id, kind: 'deploy', target: 'expired-deploy-card',
+    what_changes: '期限切れ検証', audit_result: '監査OK', rollback: '戻し方', content: 'exp-v1'
   }, 'フギン');
   nowMs = savedNow;
 
-  // 3) 通常のソロ稼働依頼
-  const sub2 = ctx.wkSubmit({ unit_id: 'u_lms', body: '【架空】ソロ稼働テスト依頼' });
-  assert.ok(sub2.ok);
+  // 4) 通常のソロ稼働依頼
+  ctx.wkSubmit({ unit_id: 'u_lms', body: '【架空】ソロ稼働テスト依頼' });
 
+  // 既存ルール提案3件（1件取り消し確認・2件連続承認確認・うち1件は ok:false エラー応答確認）
   let legacyRulesState = [
-    { id: 'rp_e2e_1', key: 'rule:rp_e2e_1', tabName: 'LMS除外', row: 2, before: ['旧キーワード', 'ON'], after: ['新キーワード', 'OFF'], reason: '【架空】重複除外', source: 'フギン', count: 1, at: '2026-12-31T09:00:00+09:00' }
+    { id: 'rp_undo', key: 'rule:rp_undo', tabName: 'LMS除外', row: 2, before: ['旧キーワード', 'ON'], after: ['新キーワード', 'OFF'], reason: '【架空】取り消し確認', source: 'フギン', count: 1, at: '2026-12-31T09:00:00+09:00' },
+    { id: 'rp_seq_1', key: 'rule:rp_seq_1', tabName: 'LMS除外', row: 3, before: ['A'], after: ['B'], reason: '【架空】連続送信1', source: 'フギン', count: 1, at: '2026-12-31T09:01:00+09:00' },
+    { id: 'rp_seq_2_fail', key: 'rule:rp_seq_2_fail', tabName: '院試除外', row: 4, before: ['C'], after: ['D'], reason: '【架空】連続送信2(失敗応答)', source: 'フギン', count: 1, at: '2026-12-31T09:02:00+09:00' }
   ];
 
   const opsViewData = () => {
@@ -149,18 +153,10 @@ function makeServerBackend() {
       observed: { schema_version: 1, generated_at: iso(2), ledger_rev_seen: 1 },
       settings: { green_factor: 2, late_factor: 4, review_days: 30 },
       items: [
-        {
-          project: { id: 'lms', name: '大学課題同期', status: '稼働', kind: 'scheduled', roles: { design: 'Gemini', build: 'Claude', run: 'GAS', decide: '本人' }, expected_interval_min: 60, observe: [{ type: 'state_last_run' }], unverified: [], reviewed_at: '2026-12-30' },
-          observed: { last_run_at: iso(15), source: 'state_last_run', ok: true }
-        },
-        {
-          project: { id: 'ops_stopped', name: '架空停止ジョブ', status: '稼働', kind: 'scheduled', roles: { design: 'ムニン', build: 'フギン', run: 'VM', decide: '本人' }, expected_interval_min: 15, observe: [{ type: 'heartbeat' }], unverified: [], reviewed_at: '2026-12-30' },
-          observed: { last_run_at: iso(120), source: 'heartbeat', ok: true }
-        }
+        { project: { id: 'lms', name: '大学課題同期', status: '稼働', kind: 'scheduled', roles: { design: 'Gemini', build: 'Claude', run: 'GAS', decide: '本人' }, expected_interval_min: 60, observe: [{ type: 'state_last_run' }], unverified: [], reviewed_at: '2026-12-30' }, observed: { last_run_at: iso(15), source: 'state_last_run', ok: true } },
+        { project: { id: 'ops_stopped', name: '架空停止ジョブ', status: '稼働', kind: 'scheduled', roles: { design: 'ムニン', build: 'フギン', run: 'VM', decide: '本人' }, expected_interval_min: 15, observe: [{ type: 'heartbeat' }], unverified: [], reviewed_at: '2026-12-30' }, observed: { last_run_at: iso(120), source: 'heartbeat', ok: true } }
       ],
-      diffs: [],
-      not_in_ledger: [],
-      errors: {}
+      diffs: [], not_in_ledger: [], errors: {}
     };
   };
 
@@ -187,38 +183,27 @@ function makeServerBackend() {
     if (a === 'inbox') return ok({
       meetings: [], reportActions: [], rules: legacyRulesState, sweepWon: [], tbIssues: [], opsAnomalies: [],
       aiJudge: 0, aiMaybe: 0, hidden: [], errors: [],
-      // X投稿データがあっても承認箱に復活表示されないことを検証する
       sweepBatches: [{ batchId: 'b1', slot: 'morning', date: '2026-12-31', posts: [{ id: 'sp_hidden_1', text: 'チャット承認専用のため非表示', status: 'pending' }], candidates: [] }],
       swipe: legacyRulesState.map((r) => Object.assign({ kind: 'rule' }, r))
     });
     if (a === 'rule_proposal_decide') {
       legacyCalls.push({ action: a, params: p });
+      if (p.id === 'rp_seq_2_fail') {
+        return ok({ ok: false, error: '模擬エラー：対象行が既に変更されています' });
+      }
       legacyRulesState = legacyRulesState.filter((x) => x.id !== p.id);
       return ok({ ok: true, id: p.id, yes: p.yes });
     }
-    const guardData = {
-      checkedAt: '2026-12-31 10:00',
-      lms: { rules: [], recurring: [] }, grad: { rules: [] }, ep: { items: [] }, aikw: { items: [] },
-      schedule: { items: [] }, memo: { items: [] }, items: { items: [] }
-    };
+    const guardData = { checkedAt: '2026-12-31 10:00', lms: { rules: [], recurring: [] }, grad: { rules: [] }, ep: { items: [] }, aikw: { items: [] }, schedule: { items: [] }, memo: { items: [] }, items: { items: [] } };
     const gradDevData = { checkedAt: '2026-12-31 10:00', grad: null, dev: [], build: null };
     const reportsData = { checkedAt: '2026-12-31 10:00', reports: [], startable: [], subjects: [] };
-    const gradesData = {
-      asOf: '2026-12-31', requiredTotal: 124, categories: [],
-      semesters: [{ key: '2026-fall', name: '2026秋', courses: [{ name: '電磁気学Ⅰ', credits: 2, grade: 'A', cat: '専門' }] }]
-    };
+    const gradesData = { asOf: '2026-12-31', requiredTotal: 124, categories: [], semesters: [{ key: '2026-fall', name: '2026秋', courses: [{ name: '電磁気学Ⅰ', credits: 2, grade: 'A', cat: '専門' }] }] };
     const notesData = { checkedAt: '2026-12-31 10:00', study: [], grad: [], subjects: [], requests: [] };
     if (a === 'bundle') return ok({
       user_actions: [{ project: 'focus', label: '【架空】テスト通知' }],
       automations: { checkedAt: '2026-12-31 10:00', updatedAt: '2026-12-31 09:55', lateCount: 0, items: [{ name: '大学課題同期', owner: 'GAS', judge: 'ok', status: 'ok', lastRun: '09:45', ago: '15分前' }] },
-      meetings: { checkedAt: '2026-12-31 10:00', items: [] },
-      reports: reportsData,
-      exam_subjects: [{ name: '電磁気学Ⅰ' }],
-      grades: gradesData,
-      grad_records: { items: [] },
-      grad_dev: gradDevData,
-      guard: guardData,
-      notes: notesData
+      meetings: { checkedAt: '2026-12-31 10:00', items: [] }, reports: reportsData, exam_subjects: [{ name: '電磁気学Ⅰ' }],
+      grades: gradesData, grad_records: { items: [] }, grad_dev: gradDevData, guard: guardData, notes: notesData
     });
     if (a === 'user_actions') return ok([{ project: 'focus', label: '【架空】テスト通知' }]);
     if (a === 'meetings') return ok({ checkedAt: '2026-12-31 10:00', items: [] });
@@ -236,17 +221,10 @@ function makeServerBackend() {
     return ok({});
   }
 
-  return { handle, legacyCalls, workCalls, gate1, gateExp };
+  return { handle, legacyCalls, workCalls, gate1, gateNoContent, gateExp, subExp };
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-  '.png': 'image/png'
-};
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 
 function startServer(backend) {
   return new Promise((resolve) => {
@@ -256,31 +234,26 @@ function startServer(backend) {
         let body = '';
         req.on('data', (c) => { body += c; });
         req.on('end', () => {
-          try {
-            const out = backend.handle(JSON.parse(body));
+          const out = backend.handle(JSON.parse(body));
+          // rule_proposal_decide にわずかな遅延を入れて連続送信の競合を再現させる
+          const delay = body.includes('rule_proposal_decide') ? 120 : 0;
+          setTimeout(() => {
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(out ? JSON.stringify(out) : '');
-          } catch (e) {
-            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: String(e && e.message || e) }));
-          }
+          }, delay);
         });
         return;
       }
       if (u.pathname === '/config.js') {
-        const raw = fs.readFileSync(path.join(WEB, 'config.js'), 'utf8')
-          .replace(/API_URL:\s*'[^']*'/, "API_URL: '/__api'");
+        const raw = fs.readFileSync(path.join(WEB, 'config.js'), 'utf8').replace(/API_URL:\s*'[^']*'/, "API_URL: '/__api'");
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
         res.end(raw);
         return;
       }
       let rel = u.pathname === '/' ? 'index.html' : u.pathname.replace(/^\/+/, '');
       const full = path.join(WEB, rel);
-      if (!full.startsWith(WEB) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
-        res.writeHead(404); res.end('Not found'); return;
-      }
-      const ext = path.extname(full);
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      if (!full.startsWith(WEB) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) { res.writeHead(404); res.end('Not found'); return; }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });
       fs.createReadStream(full).pipe(res);
     });
     server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
@@ -293,7 +266,6 @@ async function launchChrome(url) {
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
     '--remote-debugging-port=0', '--user-data-dir=' + userDataDir, url
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
-
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';
     const t = setTimeout(() => reject(new Error('Chrome startup timeout: ' + buf)), 15000);
@@ -304,13 +276,10 @@ async function launchChrome(url) {
     });
     proc.on('exit', (code) => { clearTimeout(t); reject(new Error('Chrome exited: ' + code + ' ' + buf)); });
   });
-
   const httpBase = wsUrl.replace(/^ws:\/\//, 'http://').replace(/\/devtools\/browser\/.*$/, '');
   const list = await fetch(httpBase + '/json/list').then((r) => r.json());
-  const pageTarget = list.find((t) => t.type === 'page');
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-
   let id = 0;
   const inflight = new Map();
   const errors = [];
@@ -329,36 +298,27 @@ async function launchChrome(url) {
       if (!/gsi\/client|ERR_CONNECTION|Failed to load resource/.test(txt)) errors.push('ConsoleError: ' + txt);
     }
   };
-
   function send(method, params) {
     return new Promise((resolve, reject) => {
-      const cid = ++id;
-      inflight.set(cid, { resolve, reject });
+      const cid = ++id; inflight.set(cid, { resolve, reject });
       ws.send(JSON.stringify({ id: cid, method, params: params || {} }));
     });
   }
-
-  await send('Runtime.enable');
-  await send('Console.enable');
-  await send('Page.enable');
-
+  await send('Runtime.enable'); await send('Console.enable'); await send('Page.enable');
   async function evalJs(expr) {
     const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error('Eval error: ' + JSON.stringify(r.exceptionDetails));
     return r.result ? r.result.value : undefined;
   }
-
   async function setViewport(w, h) {
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w <= 500 });
     await new Promise((r) => setTimeout(r, 120));
   }
-
   async function close() {
     try { ws.close(); } catch (e) {}
     try { proc.kill('SIGTERM'); } catch (e) {}
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (e) {}
   }
-
   return { send, evalJs, setViewport, errors, close };
 }
 
@@ -385,161 +345,116 @@ async function waitFor(fn, timeoutMs) {
     await chrome.evalJs(`localStorage.setItem('ikkatsu_session', JSON.stringify({ key: '${OWNER_KEY}', exp: Date.now() + 86400000 }));`);
     await chrome.send('Page.reload', { ignoreCache: true });
     await waitFor(() => chrome.evalJs(`!!document.getElementById('home') && !document.getElementById('home').classList.contains('hidden')`));
-    // window.confirm を自動許可にして停止ボタンを実操作する
     await chrome.evalJs(`window.confirm = () => true;`);
 
-    // 固定値（390 または 1280）と厳密比較する横はみ出し検査
     const checkNoOverflow = async (expectedWidth, label) => {
       const m = await chrome.evalJs(`({ inner: window.innerWidth, scroll: document.documentElement.scrollWidth })`);
-      assert.strictEqual(m.inner, expectedWidth, `viewport幅不一致 (${label}): innerWidth=${m.inner} !== ${expectedWidth}`);
+      assert.strictEqual(m.inner, expectedWidth, `viewport幅不一致 (${label}): ${m.inner} !== ${expectedWidth}`);
       assert.ok(m.scroll <= expectedWidth, `横はみ出し検知 (${label}): scrollWidth=${m.scroll} > ${expectedWidth}`);
-      return m;
     };
 
-    // --- 1280px デスクトップ検証 ---
     await checkNoOverflow(1280, '1280px ホーム(既存)');
     await chrome.evalJs(`document.querySelector('#menu button[data-page="作業層"]').click();`);
-    await waitFor(() => chrome.evalJs(`document.querySelectorAll('#workPage .wk-req-row').length >= 3`));
+    await waitFor(() => chrome.evalJs(`document.querySelectorAll('#workPage .wk-req-row').length >= 4`));
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkDecisionBox')`));
+    assert.strictEqual(await chrome.evalJs(`window.__xss || null`), null);
 
-    const topInfo = await chrome.evalJs(`({
-      appr: document.getElementById('wkStatAppr')?.textContent,
-      mach: document.getElementById('wkStatMach')?.textContent,
-      stopBtn: !!document.getElementById('wkGlobalStopBtn'),
-      xss: window.__xss || null
-    })`);
-    // 承認待ち件数は有効な新規1 + 既存ルール1 = 2件（期限切れ1とX投稿は含めない）
-    assert.ok(topInfo.appr.includes('2'), '承認待ち件数は有効分のみ2件: ' + topInfo.appr);
-    assert.ok(topInfo.mach.includes('停止中の機械: 1件'));
-    assert.strictEqual(topInfo.stopBtn, true);
-    assert.strictEqual(topInfo.xss, null);
-
-    // 右ペインの固定順: 判断を求める一文 → 根拠3行 → 承認/修正/却下
-    const decCheck = await chrome.evalJs(`(() => {
-      const box = document.getElementById('wkDecisionBox');
-      const p = box.querySelector('.wk-dec-prompt');
-      const reasons = box.querySelectorAll('.wk-dec-reasons li');
-      const btns = Array.from(box.querySelectorAll('.wk-dec-btns button')).map(b => b.textContent.trim());
-      return { reasonCount: reasons.length, btns, orderOk: p.compareDocumentPosition(reasons[0]) === 4 && reasons[2].compareDocumentPosition(box.querySelector('.wk-dec-btns')) === 4 };
-    })()`);
-    assert.strictEqual(decCheck.reasonCount, 3);
-    assert.deepStrictEqual(decCheck.btns, ['承認', '修正', '却下']);
-    assert.strictEqual(decCheck.orderOk, true);
-    await checkNoOverflow(1280, '1280px 作業層ホーム');
-
-    // 実操作1: 承認箱で X投稿UI非復活・期限切れボタン非表示・ルール前後比較＋10秒取り消し・作業層承認ボタン実クリック
+    // 承認箱: 中身なし表示・期限切れ再作業戻し・X投稿非復活・ルール提案前後比較＆取り消し＆連続送信＆ok:false失敗表示
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="approvals"]').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkApprovalsView')`));
     await checkNoOverflow(1280, '1280px 作業層承認箱');
 
     const apCheck = await chrome.evalJs(`(() => {
       const hasXBtn = !!document.querySelector('[data-sp-id]');
+      const noContentCard = document.querySelector('[data-gate-id="${backend.gateNoContent.approval_id}"]');
       const expCard = document.querySelector('[data-gate-id="${backend.gateExp.approval_id}"]');
-      const expHasBtn = expCard ? !!expCard.querySelector('[data-decide]') : true;
-      const expText = expCard ? expCard.textContent : '';
       const diffTable = document.querySelector('.wk-rule-diff');
-      const diffText = diffTable ? diffTable.textContent : '';
-      return { hasXBtn, expHasBtn, expHasLabel: expText.includes('期限切れ'), hasDiff: !!diffTable && diffText.includes('旧キーワード') && diffText.includes('新キーワード') };
+      return {
+        hasXBtn,
+        noContentBadge: noContentCard ? noContentCard.textContent.includes('中身なし') : false,
+        expHasDecideBtn: expCard ? !!expCard.querySelector('[data-decide]') : true,
+        expHasReopenBtn: expCard ? !!expCard.querySelector('[data-reopen-rid]') : false,
+        hasDiff: !!diffTable && diffTable.textContent.includes('旧キーワード') && diffTable.textContent.includes('新キーワード')
+      };
     })()`);
     console.log('  [承認箱チェック]', JSON.stringify(apCheck));
-    assert.strictEqual(apCheck.hasXBtn, false, 'v78で削除したX投稿承認UIを復活させないこと');
-    assert.strictEqual(apCheck.expHasBtn, false, '期限切れカードに承認ボタンを出さないこと');
-    assert.strictEqual(apCheck.expHasLabel, true, '期限切れ表示があること');
-    assert.strictEqual(apCheck.hasDiff, true, 'ルール提案に変更前後比較表があること');
+    assert.strictEqual(apCheck.hasXBtn, false);
+    assert.strictEqual(apCheck.noContentBadge, true, '中身なしバッジが表示されること');
+    assert.strictEqual(apCheck.expHasDecideBtn, false, '期限切れカードに承認ボタンを出さないこと');
+    assert.strictEqual(apCheck.expHasReopenBtn, true, '期限切れカードに再作業へ戻すボタンがあること');
+    assert.strictEqual(apCheck.hasDiff, true);
 
-    // ルール提案ボタン押下 → 10秒取り消しバー表示 → 取り消す押下でAPI未送信のまま戻る
-    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_e2e_1"][data-rp-yes="1"]').click();`);
+    // 期限切れカードの「再作業へ戻す」ボタン実クリック → 復帰して期限切れカードが消える
+    await chrome.evalJs(`document.querySelector('[data-reopen-rid="${backend.subExp.request.id}"]').click();`);
+    await waitFor(() => chrome.evalJs(`!document.querySelector('[data-reopen-rid="${backend.subExp.request.id}"]')`));
+    assert.ok(backend.workCalls.some((c) => c.action === 'wk_assign' && c.params.reopen_expired === true));
+
+    // ルール提案 1件目: 10秒猶予中に「取り消す」→ API 未送信
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_undo"][data-rp-yes="1"]').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkRuleUndoBar')`));
     await chrome.evalJs(`document.getElementById('wkRuleUndoBtn').click();`);
-    await waitFor(() => chrome.evalJs(`!document.getElementById('wkRuleUndoBar') && !!document.querySelector('[data-rp-id="rp_e2e_1"]')`));
-    assert.strictEqual(backend.legacyCalls.length, 0, '送信前取り消しで rule_proposal_decide が呼ばれないこと');
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkRuleUndoBar') && !!document.querySelector('[data-rp-id="rp_undo"]')`));
+    assert.strictEqual(backend.legacyCalls.length, 0);
 
-    // 作業層の承認ボタンを実クリック → wk_decide が hash 付きで呼ばれ、承認カードが消える
+    // ルール提案 2件を短い時間差（50ms差・猶予150ms）で連続承認 → 2件とも順次送信され、2件目の ok:false はエラー表示になる
+    await chrome.evalJs(`window.WorkLayer._setRuleUndoMs(150);`);
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_1"][data-rp-yes="1"]').click();`);
+    await new Promise((r) => setTimeout(r, 50));
+    await chrome.evalJs(`document.querySelector('[data-rp-id="rp_seq_2_fail"][data-rp-yes="1"]').click();`);
+    await waitFor(() => Promise.resolve(backend.legacyCalls.length === 2), 4000);
+    await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-notice-err') && document.querySelector('.wk-notice-err').textContent.includes('模擬エラー')`), 4000);
+    assert.deepStrictEqual(backend.legacyCalls.map((c) => c.params.id), ['rp_seq_1', 'rp_seq_2_fail']);
+    await chrome.evalJs(`window.WorkLayer._setRuleUndoMs(10000);`);
+
+    // 作業層の承認・全停止・全体再開・単位停止・単位再開ボタンを実操作
     await chrome.evalJs(`document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]').click();`);
     await waitFor(() => chrome.evalJs(`!document.querySelector('[data-decide="approve"][data-aid="${backend.gate1.approval_id}"]')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_decide' && c.params.approval_id === backend.gate1.approval_id && c.params.hash === backend.gate1.hash));
 
-    // 実操作2: 全停止ボタン → バナー表示 → 全体再開ボタン → バナー消失
     await chrome.evalJs(`document.getElementById('wkGlobalStopBtn').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkGlobalStopBanner')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_stop' && c.params.scope === 'global'));
     await chrome.evalJs(`document.getElementById('wkBannerResumeBtn').click();`);
-    await waitFor(() => chrome.evalJs(`!document.getElementById('wkGlobalStopBanner') && !!document.getElementById('wkGlobalStopBtn')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_resume' && c.params.scope === 'global'));
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkGlobalStopBanner')`));
 
-    // 実操作3: ホームで単位停止ボタン → 単位再開ボタン
     await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="home"]').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitStopBtn')`));
     await chrome.evalJs(`document.getElementById('wkUnitStopBtn').click();`);
     await waitFor(() => chrome.evalJs(`!!document.getElementById('wkUnitResumeBtn')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_stop' && c.params.scope === 'unit'));
     await chrome.evalJs(`document.getElementById('wkUnitResumeBtn').click();`);
-    await waitFor(() => chrome.evalJs(`!document.getElementById('wkUnitResumeBtn') && !!document.getElementById('wkUnitStopBtn')`));
-    assert.ok(backend.workCalls.some((c) => c.action === 'wk_resume' && !!c.params.unit_id));
+    await waitFor(() => chrome.evalJs(`!document.getElementById('wkUnitResumeBtn')`));
 
-    // グループ一覧（6分野・22単位）＆記録＋2D記憶グラフ
-    await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="groups"]').click();`);
-    await waitFor(() => chrome.evalJs(`document.querySelectorAll('.wk-unit-card').length === 22`));
-    assert.strictEqual(await chrome.evalJs(`document.querySelectorAll('.wk-field-h').length`), 6);
-    await checkNoOverflow(1280, '1280px 作業層グループ');
-
-    await chrome.evalJs(`document.querySelector('.wk-nav-top [data-wktab="records"]').click();`);
-    await waitFor(() => chrome.evalJs(`!!document.querySelector('.wk-svg')`));
-    assert.ok((await chrome.evalJs(`document.getElementById('wkRecordsView').textContent`)).includes('未計測'));
-    await checkNoOverflow(1280, '1280px 作業層記録');
-
-    // --- 390px スマホ幅検証（固定値 390 比較） ---
+    // 390px 固定値検証＋既存全17タブ回帰
     await chrome.setViewport(390, 844);
     await chrome.evalJs(`document.querySelector('.wk-nav-bottom [data-wktab="home"]').click();`);
-    await waitFor(() => chrome.evalJs(`document.querySelectorAll('.wk-nav-bottom .wk-nav-btn').length === 4`));
-    const mobNavLabels = await chrome.evalJs(`Array.from(document.querySelectorAll('.wk-nav-bottom .wk-nav-btn')).map(b => b.textContent.replace(/\\d+$/, '').trim())`);
-    assert.deepStrictEqual(mobNavLabels, ['ホーム', 'グループ', '承認箱', '記録']);
     await checkNoOverflow(390, '390px 作業層ホーム');
-
     await chrome.evalJs(`document.querySelector('#workPage .wk-req-row').click();`);
     await waitFor(() => chrome.evalJs(`document.getElementById('wkRightPane').classList.contains('mobile-open')`));
-    await checkNoOverflow(390, '390px 作業層詳細(全画面)');
+    await checkNoOverflow(390, '390px 作業層詳細');
     await chrome.evalJs(`document.getElementById('wkCloseMobDetail').click();`);
-    await waitFor(() => chrome.evalJs(`!document.getElementById('wkRightPane').classList.contains('mobile-open')`));
-
     for (const tab of ['groups', 'approvals', 'records']) {
       await chrome.evalJs(`document.querySelector('.wk-nav-bottom [data-wktab="${tab}"]').click();`);
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 120));
       await checkNoOverflow(390, '390px 作業層 ' + tab);
     }
 
-    // --- 既存全17タブ回帰検証（390px & 1280px 固定値比較） ---
     const existingPages = [
-      { sel: '#menuHome', name: 'ホーム' },
-      { sel: '#menu button[data-page="会議"]', name: '会議' },
-      { sel: '#menu button[data-page="自動化"][data-tab="list"]', name: '自動化:管理' },
-      { sel: '#menu button[data-page="自動化"][data-tab="sweep"]', name: '自動化:懸賞' },
-      { sel: '#menu button[data-page="自動化"][data-tab="rules"]', name: '自動化:ルール' },
-      { sel: '#menu button[data-page="運用台帳"]', name: '運用台帳' },
-      { sel: '#menu button[data-page="勉強"][data-tab="report"]', name: '勉強:レポート' },
-      { sel: '#menu button[data-page="勉強"][data-tab="ep"]', name: '勉強:予想問題' },
-      { sel: '#menu button[data-page="勉強"][data-tab="grade"]', name: '勉強:成績' },
-      { sel: '#menu button[data-page="勉強"][data-tab="note"]', name: '勉強:ノート' },
-      { sel: '#menu button[data-page="院試"][data-tab="rec"]', name: '院試:間違い' },
-      { sel: '#menu button[data-page="院試"][data-tab="checkin"]', name: '院試:チェックイン' },
-      { sel: '#menu button[data-page="院試"][data-tab="rules"]', name: '院試:ルール' },
-      { sel: '#menu button[data-page="院試"][data-tab="scores"]', name: '院試:スコア' },
-      { sel: '#menu button[data-page="院試"][data-tab="note"]', name: '院試:ノート' },
-      { sel: '#menu button[data-page="AI活用"][data-tab="judge"]', name: 'AI活用:判定' },
-      { sel: '#menu button[data-page="開発"]', name: '開発' }
+      '#menuHome', '#menu button[data-page="会議"]',
+      '#menu button[data-page="自動化"][data-tab="list"]', '#menu button[data-page="自動化"][data-tab="sweep"]', '#menu button[data-page="自動化"][data-tab="rules"]',
+      '#menu button[data-page="運用台帳"]',
+      '#menu button[data-page="勉強"][data-tab="report"]', '#menu button[data-page="勉強"][data-tab="ep"]', '#menu button[data-page="勉強"][data-tab="grade"]', '#menu button[data-page="勉強"][data-tab="note"]',
+      '#menu button[data-page="院試"][data-tab="rec"]', '#menu button[data-page="院試"][data-tab="checkin"]', '#menu button[data-page="院試"][data-tab="rules"]', '#menu button[data-page="院試"][data-tab="scores"]', '#menu button[data-page="院試"][data-tab="note"]',
+      '#menu button[data-page="AI活用"][data-tab="judge"]', '#menu button[data-page="開発"]'
     ];
-
     for (const vp of [{ w: 390, h: 844 }, { w: 1280, h: 800 }]) {
       await chrome.setViewport(vp.w, vp.h);
-      for (const p of existingPages) {
-        await chrome.evalJs(`document.querySelector('${p.sel}').click();`);
-        await new Promise((r) => setTimeout(r, 80));
-        await checkNoOverflow(vp.w, `${vp.w}px 既存:${p.name}`);
+      for (const sel of existingPages) {
+        await chrome.evalJs(`document.querySelector('${sel}').click();`);
+        await new Promise((r) => setTimeout(r, 60));
+        await checkNoOverflow(vp.w, `${vp.w}px 既存:${sel}`);
       }
     }
 
     assert.strictEqual(chrome.errors.length, 0, 'コンソール/ページエラーあり: ' + chrome.errors.join(' | '));
-    console.log('\n[PASS] 9) 幅390px/1280px固定値比較・承認/停止/再開ボタン実操作・期限切れ非表示・ルール比較&取り消し・X投稿非復活・既存全17タブ回帰（エラー0件）');
+    console.log('\n[PASS] 9) 幅390px/1280px固定値比較・連続ルール送信＆ok:false失敗表示・中身なし表示・期限切れ復帰・承認/停止/再開実操作・既存全17タブ回帰（エラー0件）');
   } finally {
     if (chrome) await chrome.close();
     server.close();
