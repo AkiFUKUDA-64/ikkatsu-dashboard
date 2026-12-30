@@ -34,7 +34,10 @@ function resetMenuGroups() {
   menuGroups.forEach(function (g) { setGroupOpen(g, g.name === curGroup); });
 }
 resetMenuGroups();
-document.getElementById('menuHome').addEventListener('click', function () { curGroup = null; });
+document.getElementById('menuHome').addEventListener('click', function () {
+  curGroup = null;
+  document.body.classList.remove('work-mode');
+});
 document.getElementById('menuBtn').onclick = function (e) {
   e.stopPropagation();
   if (!menu.classList.contains('open')) resetMenuGroups();
@@ -47,7 +50,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     var page = b.dataset.page;
     curGroup = b.classList.contains('msub') ? (b.dataset.group || page) : null;   // 運用台帳は「自動化」の中
     document.getElementById('subTitle').textContent = page;
-    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '運用台帳', '院試', '開発', 'AI活用'].indexOf(page) >= 0);
+    document.getElementById('genericPage').classList.toggle('hidden', ['勉強', '自動化', '会議', '運用台帳', '院試', '開発', 'AI活用', '作業層'].indexOf(page) >= 0);
     document.getElementById('aiPage').classList.toggle('hidden', page !== 'AI活用');
     if (page === 'AI活用' && window.AiTips) AiTips.open(b.dataset.tab);
     document.getElementById('gradPage').classList.toggle('hidden', page !== '院試');
@@ -57,6 +60,9 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
     document.getElementById('meetPage').classList.toggle('hidden', page !== '会議');
     document.getElementById('ledgerPage').classList.toggle('hidden', page !== '運用台帳');
     if (page === '運用台帳' && window.Ledger) Ledger.open();
+    document.getElementById('workPage').classList.toggle('hidden', page !== '作業層');
+    document.body.classList.toggle('work-mode', page === '作業層');
+    if (page === '作業層' && window.WorkLayer) WorkLayer.open();
     // 自動化・勉強はメニューで選んだタブを開く（タブを開くと中身を読む）
     var tabsSel = { 勉強: '#studyTabs', 自動化: '#autoTabs', 院試: '#gradTabs' }[page];
     if (b.dataset.tab && tabsSel) document.querySelector(tabsSel + ' [data-tab=' + b.dataset.tab + ']').click();
@@ -69,6 +75,7 @@ menu.querySelectorAll('button[data-page]').forEach(function (b) {
 });
 document.getElementById('back').onclick = function () {
   curGroup = null;
+  document.body.classList.remove('work-mode');
   document.getElementById('sub').classList.add('hidden');
   document.getElementById('home').classList.remove('hidden');
   if (window.Inbox) Inbox.load();
