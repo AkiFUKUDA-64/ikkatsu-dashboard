@@ -335,7 +335,11 @@
     var html = sw ? '<button type="button" id="ibOpen" class="btn ib-open">はい/いいえでさばく（' + sw + '件）</button>' : '';
     if (!rows.length && !briefWait) html += '<div class="muted">いまあなた待ちのものはありません</div>';
     else if (rows.length) html += '<ul class="wait-list">' + rows.map(function (r, k) {
-      var go = r.kind !== 'action' || (window.Jump && Jump.canGo(r.a));
+      var go = true;
+      if (r.kind === 'action') go = !!(window.Jump && Jump.canGo(r.a));
+      else if (r.kind === 'meeting') go = !!(window.Jump && Jump.canGo({ project: 'meeting', label: r.label }));
+      else if (r.kind === 'report') go = !!(window.Jump && Jump.canGo({ project: 'report', rpt: r.rpt, label: r.label }));
+      else if (r.kind === 'ops') go = !!(window.Jump && Jump.canGo({ project: 'ops_ledger', label: r.label }));
       var cls = 'wait-go' + (r.warn ? ' wait-warn' : '');
       var mainBtn = go ? '<button type="button" class="' + cls + '" data-k="' + k + '">' + e(r.label) + '<span class="chev">›</span></button>' : e(r.label);
       if (r.kind === 'tb' && r.key) {
