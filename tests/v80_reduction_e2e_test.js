@@ -392,20 +392,19 @@ async function run() {
     await evalJs('localStorage.setItem("ikkatsu_session", JSON.stringify({ key: ' + JSON.stringify(FAKE_KEY) + ', exp: Date.now() + 86400000 }))');
     await cdp.send('Page.reload', { ignoreCache: true });
     await waitUntil('document.readyState === "complete" && !!document.getElementById("home") && !document.getElementById("home").classList.contains("hidden")', 'home visible');
-    await waitUntil('!!document.getElementById("waitBody") && document.getElementById("waitBody").textContent.indexOf("テスト景品A") >= 0', 'home inbox rendered');
 
-    // 1. タイトル・版番号・削除済み要素の不在
+    // 1. タイトル・版番号・削除済み要素の不在・作業層リンク
     var boot = await evalJs(`({
       title: document.title,
       h1: document.getElementById('title').textContent,
       ver: window.APP_VERSION,
-      removedIds: ['meetPage', 'devPage', 'ledgerPage', 'autoListTab', 'reportTab', 'epTab']
+      removedIds: ['meetPage', 'devPage', 'ledgerPage', 'autoListTab', 'reportTab', 'epTab', 'waitCount', 'waitBody', 'ibDeck', 'ibUndo']
         .filter(function (id) { return !!document.getElementById(id); }),
       menuItems: Array.from(document.querySelectorAll('#menu button[data-page]')).map(function (b) {
         return b.dataset.page + ':' + (b.dataset.tab || '') + ':' + b.textContent.trim();
       }),
-      deadLinkButton: !!document.querySelector('#waitBody button.wait-go[data-i]') &&
-        Array.from(document.querySelectorAll('#waitBody button.wait-go')).some(function (b) { return b.textContent.indexOf('旧会議通知') >= 0; }),
+      homeCardCount: document.querySelectorAll('#home > section.card').length,
+      workLayerHref: (document.getElementById('workLayerLink') || {}).href || '',
       hasCam: !!document.getElementById('camOpen'),
       hasTb: !!document.getElementById('tbOpen')
     })`);
@@ -415,10 +414,11 @@ async function run() {
     assert.deepStrictEqual(boot.removedIds, [], '削除済みDOMが残存: ' + JSON.stringify(boot.removedIds));
     assert.ok(!boot.menuItems.some(function (x) { return /^(会議|開発|運用台帳):/.test(x) || /^自動化:list:/.test(x) || /^勉強:(report|ep):/.test(x); }),
       '削除済みメニューが残存: ' + JSON.stringify(boot.menuItems));
-    assert.strictEqual(boot.deadLinkButton, false, '削除済み会議へのリンクボタンが出てはいけない');
+    assert.strictEqual(boot.homeCardCount, 1, 'ホームのカードはカメラ1枚のみのはず（あなた待ちカードなし）');
+    assert.strictEqual(boot.workLayerHref, 'https://akifukuda-64.github.io/work-layer/');
     assert.strictEqual(boot.hasCam, true);
     assert.strictEqual(boot.hasTb, true);
-    ok('1. タイトル「管理」・v80・削除済み6項目がDOM/メニューに存在しない');
+    ok('1. タイトル「管理」・v80・削除済み6項目＆あなた待ちカード不在・作業層リンク確認');
 
     // 2. ホーム：教科書読み取りモーダル（#tbOpen → #tbView → #tbViewJobs）
     await evalJs('document.getElementById("tbOpen").click()');

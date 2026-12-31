@@ -4,7 +4,7 @@
 // ・画面そのもの・manifest・アイコンはキャッシュをすぐ返し、裏でネットから取り直して入れ替える（次に開いたときに新しい版）
 // ・version.json は「更新」の判定用なので毎回ネットから（触らない）
 var CACHE = 'ikkatsu-v80';
-var ASSETS = ['./', 'index.html', 'config.js?v=80', 'js/api.js?v=80', 'js/auth.js?v=80', 'js/app.js?v=80', 'js/camera.js?v=80', 'js/scores.js?v=80', 'js/jump.js?v=80', 'js/update.js?v=80', 'js/aitips.js?v=80', 'js/inbox.js?v=80', 'js/textbook.js?v=80', 'js/sweepentries.js?v=80', 'js/notes.js?v=80', 'js/dash.js?v=80', 'css/app.css?v=80',
+var ASSETS = ['./', 'index.html', 'config.js?v=80', 'js/api.js?v=80', 'js/auth.js?v=80', 'js/app.js?v=80', 'js/camera.js?v=80', 'js/scores.js?v=80', 'js/jump.js?v=80', 'js/update.js?v=80', 'js/aitips.js?v=80', 'js/textbook.js?v=80', 'js/sweepentries.js?v=80', 'js/notes.js?v=80', 'js/dash.js?v=80', 'css/app.css?v=80',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

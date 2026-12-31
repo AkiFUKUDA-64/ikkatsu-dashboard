@@ -23,7 +23,6 @@
   <script src="js/jump.js?v=80"></script>
   <script src="js/update.js?v=80"></script>
   <script src="js/aitips.js?v=80"></script>
-  <script src="js/inbox.js?v=80"></script>
   <script src="js/textbook.js?v=80"></script>
   <script src="js/sweepentries.js?v=80"></script>
   <script src="js/notes.js?v=80" defer></script>
@@ -73,10 +72,7 @@
 
 <main id="home" class="hidden">
   <button type="button" id="updBar" class="updbar hidden"><span id="updBarText">新しい版があります</span><b>更新</b></button>
-  <section class="card">
-    <h2>あなた待ち <span id="waitCount" class="count zero">…</span></h2>
-    <div id="waitBody" class="muted">読み込み中…</div>
-  </section>
+  <a id="workLayerLink" class="btn secondary" href="https://akifukuda-64.github.io/work-layer/" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;margin:0 0 12px">作業層を開く（承認・指示・進捗） ↗</a>
 
   <section class="card">
     <h2>カメラ</h2>
@@ -393,21 +389,6 @@
     </div>
   </div>
 </div>
-<!-- あなた待ち：はい/いいえでさばく（js/inbox.js） -->
-<div id="ibDeck" class="ib-deck hidden" role="dialog" aria-modal="true" aria-label="はい/いいえでさばく">
-  <div class="mdbar"><button id="ibClose" class="btn secondary small">← 閉じる</button><div><b>はい/いいえでさばく</b> <span id="ibLeft" class="muted"></span></div></div>
-  <div class="ib-inner">
-    <div id="ibMsg" class="ib-msg hidden" role="status"></div>
-    <div id="ibStack" class="ait-stack"></div>
-    <div class="ait-btns">
-      <button type="button" id="ibYes" class="ait-btn yes" title="はい（←）">○<small id="ibYesL">はい</small></button>
-      <button type="button" id="ibLater" class="ait-btn hold" title="あとで（↑）">↑<small>あとで</small></button>
-      <button type="button" id="ibNo" class="ait-btn no" title="いいえ（→）">✕<small id="ibNoL">いいえ</small></button>
-    </div>
-    <div class="muted center small-note ait-keys">PC：← はい　→ いいえ　↑ あとで　Z 取り消す　Esc 閉じる</div>
-  </div>
-</div>
-<div id="ibUndo" class="ib-undo hidden" role="status"></div>
 <div id="aitBundleBox" class="hidden" role="dialog" aria-modal="true" aria-labelledby="aitBundleH">
   <div class="panel">
     <h3 id="aitBundleH">まとめて掲示板へ発議</h3>

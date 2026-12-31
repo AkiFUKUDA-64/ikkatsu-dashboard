@@ -66,51 +66,17 @@ document.getElementById('back').onclick = function () {
   curGroup = null;
   document.getElementById('sub').classList.add('hidden');
   document.getElementById('home').classList.remove('hidden');
-  if (window.Inbox) Inbox.load();
 };
 
-// ---- あなた待ち ----
+// ---- ホーム ----
 function esc(s) {
   return String(s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
   });
 }
 function loadHome() {
-  if (window.Inbox) Inbox.load();   // AI活用・ルール変更の提案・スワイプの山（js/inbox.js）
-  RUN
-    .withSuccessHandler(function (d) { renderHome(d.user_actions || []); })
-    .withFailureHandler(function () {
-      RUN.withSuccessHandler(renderHome).withFailureHandler(homeFailed).getUserActions();
-    })
-    .getBundle();
-}
-function homeFailed(err) {
-  var body = document.getElementById('waitBody');
-  body.className = 'error';
-  body.textContent = '読み込みに失敗しました: ' + err.message;
-  document.getElementById('waitCount').textContent = '!';
-}
-function renderHome(items) {
-  if (window.Inbox) { Inbox.setActions(items); return; }   // 一覧は js/inbox.js が描く（AI活用・提案の行も足す）
-  var cnt = document.getElementById('waitCount');
-  var body = document.getElementById('waitBody');
-  cnt.textContent = items.length + '件';
-  cnt.classList.toggle('zero', items.length === 0);
-  if (items.length === 0) {
-    body.className = 'muted';
-    body.textContent = 'いまあなた待ちのものはありません';
-  } else {
-    body.className = '';
-    // タップで詳しい画面へ（js/jump.js。画面を開くだけで送信はしない）。行き先が無い種類はただの文字
-    body.innerHTML = '<ul class="wait-list">' + items.map(function (a, i) {
-      return window.Jump && Jump.canGo(a)
-        ? '<li><button type="button" class="wait-go" data-i="' + i + '">' + esc(a.label) + '<span class="chev">›</span></button></li>'
-        : '<li>' + esc(a.label) + '</li>';
-    }).join('') + '</ul>';
-    body.querySelectorAll('.wait-go').forEach(function (b) {
-      b.onclick = function () { Jump.go(items[+b.dataset.i]); };
-    });
-  }
+  // ホームは作業層リンクとカメラのみ。裏で bundle を先読みして他画面のキャッシュを温める
+  RUN.withSuccessHandler(function () {}).withFailureHandler(function () {}).getBundle();
 }
 
 // ---- 勉強：タブ切替（成績確認 / ノート） ----
