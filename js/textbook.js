@@ -1706,7 +1706,8 @@
     $('tbRecut').onclick = recut;
     $('tbAgain').onclick = function () { cancelRun++; st = null; wakeOff(); step('tbPick'); msg(''); };
     $('tbNew').onclick = function () { st = null; step('tbPick'); msg(''); };
-    $('tbJobsReload').onclick = function () { loadJobs('tbJobs'); };
+    var tbJobsReload = $('tbJobsReload');
+    if (tbJobsReload) tbJobsReload.onclick = function () { loadJobs('tbJobs'); };
     $('tbViewJobsReload').onclick = function () { loadJobs('tbViewJobs'); };
     document.addEventListener('click', onFailClick);
     $('tbRetakeIn').onchange = function () { var f = this.files[0]; this.value = ''; onRetakeFile(f); };

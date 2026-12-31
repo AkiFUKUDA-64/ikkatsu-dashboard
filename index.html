@@ -12,23 +12,21 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/app.css?v=79">
+  <link rel="stylesheet" href="css/app.css?v=80">
   <script src="https://accounts.google.com/gsi/client" async></script>
-  <script src="config.js?v=79"></script>
-  <script src="js/api.js?v=79"></script>
-  <script src="js/auth.js?v=79"></script>
-  <script src="js/app.js?v=79"></script>
-  <script src="js/camera.js?v=79"></script>
-  <script src="js/scores.js?v=79"></script>
-  <script src="js/jump.js?v=79"></script>
-  <script src="js/update.js?v=79"></script>
-  <script src="js/aitips.js?v=79"></script>
-  <script src="js/inbox.js?v=79"></script>
-  <script src="js/textbook.js?v=79"></script>
-  <script src="js/sweepentries.js?v=79"></script>
-  <script src="js/ledger.js?v=79"></script>
-  <script src="js/notes.js?v=79" defer></script>
-  <script src="js/dash.js?v=79" defer></script>
+  <script src="config.js?v=80"></script>
+  <script src="js/api.js?v=80"></script>
+  <script src="js/auth.js?v=80"></script>
+  <script src="js/app.js?v=80"></script>
+  <script src="js/camera.js?v=80"></script>
+  <script src="js/scores.js?v=80"></script>
+  <script src="js/jump.js?v=80"></script>
+  <script src="js/update.js?v=80"></script>
+  <script src="js/aitips.js?v=80"></script>
+  <script src="js/textbook.js?v=80"></script>
+  <script src="js/sweepentries.js?v=80"></script>
+  <script src="js/notes.js?v=80" defer></script>
+  <script src="js/dash.js?v=80" defer></script>
 </head>
 <body>
 <header>
@@ -36,15 +34,10 @@
   <button id="menuBtn" aria-label="メニュー" class="hidden">☰</button>
   <nav id="menu">
     <button id="menuHome">ホーム</button>
-    <button data-page="会議">会議</button>
     <div class="mgroup">自動化</div>
-    <button class="msub" data-page="自動化" data-tab="list">管理</button>
     <button class="msub" data-page="自動化" data-tab="sweep">懸賞</button>
     <button class="msub rules-label" data-page="自動化" data-tab="rules">ルール</button>
-    <button class="msub" data-page="運用台帳" data-group="自動化">台帳<span id="menuLedgerBadge" class="m-badge hidden"></span></button>
     <div class="mgroup">勉強</div>
-    <button class="msub" data-page="勉強" data-tab="report">レポート作成</button>
-    <button class="msub" data-page="勉強" data-tab="ep">予想問題作成</button>
     <button class="msub" data-page="勉強" data-tab="grade">成績</button>
     <button class="msub" data-page="勉強" data-tab="note">ノート</button>
     <div class="mgroup">院試</div>
@@ -59,7 +52,6 @@
     <button class="msub" data-page="AI活用" data-tab="adopt">採用</button>
     <button class="msub" data-page="AI活用" data-tab="reject">不採用</button>
     <button class="msub" data-page="AI活用" data-tab="maybe">導入済みかも</button>
-    <button data-page="開発">開発</button>
     <button id="menuLogout" class="mlogout">ログアウト</button>
     <div class="mver"><span id="menuVer"></span><button type="button" id="menuUpdate" class="mupd">更新</button></div>
     <div id="menuUpdMsg" class="mupdmsg hidden" role="status"></div>
@@ -80,10 +72,7 @@
 
 <main id="home" class="hidden">
   <button type="button" id="updBar" class="updbar hidden"><span id="updBarText">新しい版があります</span><b>更新</b></button>
-  <section class="card">
-    <h2>あなた待ち <span id="waitCount" class="count zero">…</span></h2>
-    <div id="waitBody" class="muted">読み込み中…</div>
-  </section>
+  <a id="workLayerLink" class="btn secondary" href="https://akifukuda-64.github.io/work-layer/" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box;margin:0 0 12px">作業層を開く（承認・指示・進捗） ↗</a>
 
   <section class="card">
     <h2>カメラ</h2>
@@ -100,29 +89,8 @@
 
   <div id="studyPage" class="hidden">
     <div class="tabs" id="studyTabs">
-      <button data-tab="report">レポート作成</button>
-      <button data-tab="ep" class="on">予想問題作成</button>
-      <button data-tab="grade">成績</button>
+      <button data-tab="grade" class="on">成績</button>
       <button data-tab="note">ノート</button>
-    </div>
-    <div id="reportTab" class="hidden">
-      <section class="card" id="rmCard">
-        <button type="button" id="rmNew" class="btn">＋ 新しく作る（LMS にない課題）</button>
-        <div id="rmForm" class="hidden"></div>
-      </section>
-      <section class="card">
-        <h2>進行中のレポート <span id="rpCount" class="count zero">…</span></h2>
-        <div id="rpSummary" class="muted" style="font-size:14px">読み込み中…</div>
-        <button id="rpReload" class="btn secondary">更新</button>
-      </section>
-      <div id="rpNotice"></div>
-      <div id="rpList"></div>
-      <div id="rpFinished"></div>
-      <div id="rpStopped"></div>
-      <section class="card">
-        <h2>作成開始できる課題 <span id="rsCount" class="count zero">…</span></h2>
-        <div id="rsList" class="muted">読み込み中…</div>
-      </section>
     </div>
     <div id="noteTab" class="hidden">
       <section class="card">
@@ -137,27 +105,8 @@
         <button type="button" id="ntStudyReload" class="btn secondary">更新</button>
       </section>
     </div>
-    <div id="epTab">
-    <section class="card">
-      <h2>予想問題を作る</h2>
-      <label class="field" for="epSubject">科目</label>
-      <select id="epSubject"><option value="">読み込み中…</option></select>
-      <label class="field" for="epDate">試験日（任意）</label>
-      <input type="date" id="epDate">
-      <label class="check"><input type="checkbox" id="epMonitor">高品質で作る（モニター方式）</label>
-      <button id="epSend" class="btn">作成を依頼する</button>
-      <div id="epResult" class="muted" style="margin-top:10px;font-size:14px"></div>
-    </section>
-    <section class="card" id="tbSection">
-      <h2>教科書の読み取り</h2>
-      <div class="muted" style="font-size:14px">ページをめくる動画からコマを切り出して書き起こし、ページ番号順にまとめます（欠けたページだけ再撮影できます）</div>
-      <button type="button" id="tbOpenFromEp" class="btn secondary" style="margin-top:8px">＋ 動画から教科書を読み取る</button>
-      <div id="tbJobs" class="muted">読み込み中…</div>
-      <button id="tbJobsReload" class="btn secondary">更新</button>
-    </section>
-    </div>
 
-    <div id="gradeTab" class="hidden">
+    <div id="gradeTab">
       <div class="tabs" id="gradeMode">
         <button data-mode="r" class="on">立命館式（5.0満点）</button>
         <button data-mode="c">変換（4.0満点）</button>
@@ -190,16 +139,6 @@
         <section class="card gfoot" id="gFoot"></section>
       </div>
     </div>
-  </div>
-
-  <div id="meetPage" class="hidden">
-    <section class="card">
-      <h2>判断待ちの議題 <span id="meetCount" class="count zero">…</span></h2>
-      <div id="meetSummary" class="muted" style="font-size:14px">読み込み中…</div>
-      <button id="meetReload" class="btn secondary">更新</button>
-      <div id="meetNotice" class="hidden" style="margin-top:10px;font-size:14px" role="status"></div>
-    </section>
-    <div id="meetList"></div>
   </div>
 
   <div id="gradPage" class="hidden">
@@ -291,45 +230,13 @@
     </section>
   </div>
 
-  <!-- 運用台帳（議題#060・js/ledger.js）。異常がある項目だけ上に出し、正常な項目は畳む -->
-  <div id="ledgerPage" class="hidden">
-    <section class="card">
-      <h2>運用台帳 <span class="badge">確認だけ</span></h2>
-      <div id="olHead"></div>
-    </section>
-    <div id="olList"></div>
-    <section class="card hidden" id="olExtra"></section>
-    <section class="card">
-      <div id="olSummary" class="muted ol-sum"></div>
-      <div id="olNote" class="muted ol-sum"></div>
-      <button id="olReload" class="btn secondary">更新</button>
-    </section>
-  </div>
-
-  <div id="devPage" class="hidden">
-    <div id="devBody"><section class="card muted">読み込み中…</section></div>
-    <section class="card">
-      <div id="devSummary" class="muted" style="font-size:14px"></div>
-      <button id="devReload" class="btn secondary">更新</button>
-    </section>
-  </div>
-
   <div id="autoPage" class="hidden">
     <div class="tabs" id="autoTabs">
-      <button data-tab="list" class="on">管理</button>
-      <button data-tab="sweep">懸賞</button>
+      <button data-tab="sweep" class="on">懸賞</button>
       <button data-tab="rules" class="rules-label">ルール</button>
     </div>
-    <div id="autoListTab">
-    <section class="card">
-      <h2>自動化 <span id="autoLate" class="count zero">…</span></h2>
-      <div id="autoSummary" class="muted" style="font-size:14px">読み込み中…</div>
-      <button id="autoReload" class="btn secondary">更新</button>
-    </section>
-    <div id="autoList"></div>
-    </div>
 
-    <div id="sweepTab" class="hidden">
+    <div id="sweepTab">
       <section class="card" id="seSection">
         <h2>当選日カレンダー <span id="seCount" class="count zero">…</span><span id="seTodayBadge" class="se-today-mini hidden"></span></h2>
         <div id="seMsg" class="muted"></div>
@@ -337,7 +244,6 @@
         <button id="seReload" class="btn secondary">更新</button>
       </section>
     </div>
-
 
     <!-- ルール（スプレッドシート「ルール」）の編集。表示名は config.js の RULES_LABEL -->
     <div id="rulesTab" class="hidden">
@@ -483,21 +389,6 @@
     </div>
   </div>
 </div>
-<!-- あなた待ち：はい/いいえでさばく（js/inbox.js） -->
-<div id="ibDeck" class="ib-deck hidden" role="dialog" aria-modal="true" aria-label="はい/いいえでさばく">
-  <div class="mdbar"><button id="ibClose" class="btn secondary small">← 閉じる</button><div><b>はい/いいえでさばく</b> <span id="ibLeft" class="muted"></span></div></div>
-  <div class="ib-inner">
-    <div id="ibMsg" class="ib-msg hidden" role="status"></div>
-    <div id="ibStack" class="ait-stack"></div>
-    <div class="ait-btns">
-      <button type="button" id="ibYes" class="ait-btn yes" title="はい（←）">○<small id="ibYesL">はい</small></button>
-      <button type="button" id="ibLater" class="ait-btn hold" title="あとで（↑）">↑<small>あとで</small></button>
-      <button type="button" id="ibNo" class="ait-btn no" title="いいえ（→）">✕<small id="ibNoL">いいえ</small></button>
-    </div>
-    <div class="muted center small-note ait-keys">PC：← はい　→ いいえ　↑ あとで　Z 取り消す　Esc 閉じる</div>
-  </div>
-</div>
-<div id="ibUndo" class="ib-undo hidden" role="status"></div>
 <div id="aitBundleBox" class="hidden" role="dialog" aria-modal="true" aria-labelledby="aitBundleH">
   <div class="panel">
     <h3 id="aitBundleH">まとめて掲示板へ発議</h3>
